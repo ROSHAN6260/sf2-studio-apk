@@ -1,0 +1,106 @@
+name: Build SF2 Studio Standalone APK (Chaquopy)
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Set up Python 3.11 (for Chaquopy)
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Prepare pure-Python UnityPy & detect Chaquopy native wheels
+        run: |
+          python3 - << 'PY'
+          import os, shutil, subprocess, tempfile, urllib.request, zipfile
+
+          # 1. Fetch UnityPy source and extract pure-Python package into app/src/main/python/UnityPy
+          tmp = tempfile.mkdtemp()
+          subprocess.check_call(["python3", "-m", "pip", "download", "--no-deps", "--no-binary=:all:", "UnityPy==1.10.18", "-d", tmp])
+          import tarfile
+          tars = [f for f in os.listdir(tmp) if f.endswith((".tar.gz", ".zip"))]
+          src_pkg = os.path.join(tmp, tars[0])
+          ext_dir = os.path.join(tmp, "ext")
+          os.makedirs(ext_dir, exist_ok=True)
+          if src_pkg.endswith(".zip"):
+              with zipfile.ZipFile(src_pkg) as z:
+                  z.extractall(ext_dir)
+          else:
+              with tarfile.open(src_pkg) as tf:
+                  tf.extractall(ext_dir)
+
+          found_up = None
+          for root, dirs, files in os.walk(ext_dir):
+              if os.path.basename(root) == "UnityPy" and "__init__.py" in files:
+                  found_up = root
+                  break
+          assert found_up, "UnityPy package folder not found!"
+          dst_up = os.path.join("app/src/main/python", "UnityPy")
+          if os.path.exists(dst_up):
+              shutil.rmtree(dst_up)
+          shutil.copytree(found_up, dst_up)
+          # Strip any non-Android native binaries if present
+          for r, _, fs in os.walk(dst_up):
+              for fn in fs:
+                  if fn.endswith((".so", ".pyd", ".dll")):
+                      os.remove(os.path.join(r, fn))
+          print("[OK] Pure-Python UnityPy staged into app/src/main/python/UnityPy")
+
+          # 2. Check if Chaquopy wheel index has arm64-v8a cp311 wheels for lz4 / brotli
+          extra_installs = []
+          for pkg, url in [
+              ("lz4", "https://chaquo.com/pypi-13.1/lz4/"),
+              ("Brotli", "https://chaquo.com/pypi-13.1/brotli/"),
+          ]:
+              try:
+                  html_txt = urllib.request.urlopen(url, timeout=15).read().decode("utf-8", "ignore")
+                  if "cp311" in html_txt and "arm64_v8a" in html_txt:
+                      extra_installs.append(f'            install("{pkg}")')
+                      print(f"[OK] Found Chaquopy arm64 wheel for {pkg}!")
+                  else:
+                      print(f"[INFO] No cp311 arm64 wheel for {pkg} — using pure-Python fallback.")
+              except Exception as e:
+                  print(f"[INFO] Could not query {pkg} ({e}) — using pure-Python fallback.")
+
+          if extra_installs:
+              bg = "app/build.gradle"
+              txt = open(bg, "r", encoding="utf-8").read()
+              txt = txt.replace("            // LZ4_SLOT", "\n".join(extra_installs) + "\n            // LZ4_SLOT")
+              open(bg, "w", encoding="utf-8").write(txt)
+          PY
+
+      - name: Set up Gradle 8.4
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.4'
+
+      - name: Build Standalone APK
+        run: gradle assembleDebug --stacktrace
+
+      - name: Rename & Verify Output APK
+        run: |
+          mkdir -p out_apk
+          cp app/build/outputs/apk/debug/app-debug.apk out_apk/SF2_Studio_V3.2_Standalone.apk
+          ls -lh out_apk/SF2_Studio_V3.2_Standalone.apk
+
+      - name: Upload Standalone APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SF2_Studio_V3.2_Standalone_APK
+          path: out_apk/SF2_Studio_V3.2_Standalone.apk
+          retention-days: 30
