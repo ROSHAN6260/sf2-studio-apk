@@ -2,7 +2,7 @@
 import struct
 
 
-def decompress(source, uncompressed_size=0, return_bytearray=False):
+def decompress(source, uncompressed_size=0, return_bytearray=False, **kwargs):
     src = memoryview(source)
     slen = len(src)
     out = bytearray()
@@ -51,7 +51,7 @@ def decompress(source, uncompressed_size=0, return_bytearray=False):
     return out if return_bytearray else bytes(out)
 
 
-def compress(source, mode="default", acceleration=1, compression=0, store_size=True, return_bytearray=False):
+def compress(source, mode="default", acceleration=1, compression=0, store_size=True, return_bytearray=False, **kwargs):
     data = bytes(source)
     n = len(data)
     out = bytearray()
@@ -59,7 +59,6 @@ def compress(source, mode="default", acceleration=1, compression=0, store_size=T
         out.extend(struct.pack("<I", n))
     if n == 0:
         return out if return_bytearray else bytes(out)
-    # Valid LZ4 literal-only block (100% compatible with Unity LZ4 reader)
     if n < 15:
         out.append(n << 4)
     else:

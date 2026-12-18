@@ -38,7 +38,10 @@ class _DummyFmod(types.ModuleType):
         return None
 
 
-sys.modules["fmod_toolkit"] = _DummyFmod("fmod_toolkit")
+if "fmod_toolkit" not in sys.modules and importlib.util.find_spec("fmod_toolkit") is None:
+    _df = _DummyFmod("fmod_toolkit")
+    _df.__path__ = []
+    sys.modules["fmod_toolkit"] = _df
 
 
 def _is_termux():

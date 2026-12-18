@@ -24,17 +24,15 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Prepare pure-Python UnityPy & detect Chaquopy native wheels
+      - name: Stage pure-Python UnityPy, auto-detect wheels & run UnityPy smoke test
         run: |
           python3 - << 'PY'
-          import os, shutil, subprocess, tempfile, urllib.request, zipfile
+          import base64, os, re, shutil, subprocess, sys, tarfile, tempfile, textwrap, urllib.request, zipfile, zlib
 
-          # 1. Fetch UnityPy source and extract pure-Python package into app/src/main/python/UnityPy
           tmp = tempfile.mkdtemp()
           subprocess.check_call(["python3", "-m", "pip", "download", "--no-deps", "--no-binary=:all:", "UnityPy==1.10.18", "-d", tmp])
-          import tarfile
-          tars = [f for f in os.listdir(tmp) if f.endswith((".tar.gz", ".zip"))]
-          src_pkg = os.path.join(tmp, tars[0])
+          pkgs = [f for f in os.listdir(tmp) if f.endswith((".tar.gz", ".zip"))]
+          src_pkg = os.path.join(tmp, pkgs[0])
           ext_dir = os.path.join(tmp, "ext")
           os.makedirs(ext_dir, exist_ok=True)
           if src_pkg.endswith(".zip"):
@@ -45,43 +43,103 @@ jobs:
                   tf.extractall(ext_dir)
 
           found_up = None
+          pkg_info = None
           for root, dirs, files in os.walk(ext_dir):
               if os.path.basename(root) == "UnityPy" and "__init__.py" in files:
                   found_up = root
-                  break
+              if "PKG-INFO" in files and pkg_info is None:
+                  pkg_info = os.path.join(root, "PKG-INFO")
           assert found_up, "UnityPy package folder not found!"
+
           dst_up = os.path.join("app/src/main/python", "UnityPy")
           if os.path.exists(dst_up):
               shutil.rmtree(dst_up)
           shutil.copytree(found_up, dst_up)
-          # Strip any non-Android native binaries if present
           for r, _, fs in os.walk(dst_up):
               for fn in fs:
                   if fn.endswith((".so", ".pyd", ".dll")):
                       os.remove(os.path.join(r, fn))
           print("[OK] Pure-Python UnityPy staged into app/src/main/python/UnityPy")
 
-          # 2. Check if Chaquopy wheel index has arm64-v8a cp311 wheels for lz4 / brotli
-          extra_installs = []
-          for pkg, url in [
-              ("lz4", "https://chaquo.com/pypi-13.1/lz4/"),
-              ("Brotli", "https://chaquo.com/pypi-13.1/brotli/"),
-          ]:
-              try:
-                  html_txt = urllib.request.urlopen(url, timeout=15).read().decode("utf-8", "ignore")
-                  if "cp311" in html_txt and "arm64_v8a" in html_txt:
-                      extra_installs.append(f'            install("{pkg}")')
-                      print(f"[OK] Found Chaquopy arm64 wheel for {pkg}!")
-                  else:
-                      print(f"[INFO] No cp311 arm64 wheel for {pkg} — using pure-Python fallback.")
-              except Exception as e:
-                  print(f"[INFO] Could not query {pkg} ({e}) — using pure-Python fallback.")
+          req_pkgs = []
+          if pkg_info:
+              for line in open(pkg_info, "r", encoding="utf-8", errors="ignore"):
+                  if line.startswith("Requires-Dist:"):
+                      spec = line.split(":", 1)[1].strip()
+                      if ";" in spec:
+                          spec = spec.split(";", 1)[0].strip()
+                      name = re.split(r"[<>=!~ \[]", spec)[0].strip()
+                      if name:
+                          req_pkgs.append(name)
+          print("[INFO] UnityPy Requires-Dist:", req_pkgs)
 
-          if extra_installs:
+          already = {"pillow", "fonttools", "attrs", "fsspec", "archspec", "typing-extensions", "typing_extensions"}
+          extra_gradle = []
+          pure_for_test = ["pillow", "fonttools", "attrs", "fsspec", "archspec", "typing-extensions"]
+
+          candidates = list(dict.fromkeys(req_pkgs + ["lz4", "Brotli", "texture2ddecoder"]))
+          for pkg in candidates:
+              low = pkg.lower().replace("_", "-")
+              if low in already:
+                  continue
+              has_chaquo = False
+              try:
+                  u = f"https://chaquo.com/pypi-13.1/{low}/"
+                  h = urllib.request.urlopen(u, timeout=12).read().decode("utf-8", "ignore")
+                  if "cp311" in h and "arm64_v8a" in h:
+                      has_chaquo = True
+              except Exception:
+                  pass
+              if has_chaquo:
+                  extra_gradle.append(f'            install("{pkg}")')
+                  pure_for_test.append(pkg)
+                  already.add(low)
+                  print(f'[OK] Chaquopy arm64 wheel found -> install("{pkg}")')
+                  continue
+              probe_dir = tempfile.mkdtemp()
+              res = subprocess.run(
+                  ["python3", "-m", "pip", "download", "--no-deps", "--only-binary=:all:", "--platform=any", "--python-version=311", pkg, "-d", probe_dir],
+                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+              )
+              if res.returncode == 0 and any(f.endswith("none-any.whl") for f in os.listdir(probe_dir)):
+                  extra_gradle.append(f'            install("{pkg}")')
+                  pure_for_test.append(pkg)
+                  already.add(low)
+                  print(f'[OK] Pure-Python wheel found -> install("{pkg}")')
+              else:
+                  print(f"[STUB] Native-only package '{pkg}' has no Chaquopy arm64 wheel -> handled by android_entry stub")
+              shutil.rmtree(probe_dir, ignore_errors=True)
+
+          if extra_gradle:
               bg = "app/build.gradle"
               txt = open(bg, "r", encoding="utf-8").read()
-              txt = txt.replace("            // LZ4_SLOT", "\n".join(extra_installs) + "\n            // LZ4_SLOT")
+              txt = txt.replace("            // AUTO_EXTRA_WHEELS", "\n".join(extra_gradle) + "\n            // AUTO_EXTRA_WHEELS")
               open(bg, "w", encoding="utf-8").write(txt)
+              print("[OK] Updated app/build.gradle with extra packages!")
+
+          # STRICT ISOLATED SMOKE TEST before Gradle runs
+          venv_dir = tempfile.mkdtemp()
+          subprocess.check_call(["python3", "-m", "venv", venv_dir])
+          vpy = os.path.join(venv_dir, "bin", "python")
+          subprocess.check_call([vpy, "-m", "pip", "install", "-q"] + pure_for_test)
+          smoke_code = textwrap.dedent("""
+              import base64, sys, zlib
+              sys.path.insert(0, "app/src/main/python")
+              import android_entry
+              android_entry._install_safe_shims()
+              import bundle_editor
+              assert bundle_editor.UnityPy is not None, f"UnityPy failed to import: {bundle_editor.UNITYPY_IMPORT_ERROR}"
+              raw_tpl = zlib.decompress(base64.b64decode(bundle_editor.EMBEDDED_TEMPLATE_B64))
+              env = bundle_editor.UnityPy.load(raw_tpl)
+              objs = list(env.objects)
+              assert len(objs) > 0, "No objects loaded from template bundle!"
+              saved = env.file.save(packer="lz4")
+              assert len(saved) > 100, "LZ4 save failed!"
+              env2 = bundle_editor.UnityPy.load(saved)
+              assert len(list(env2.objects)) == len(objs), "Roundtrip object count mismatch!"
+              print(f"[SMOKE TEST PASSED] UnityPy imported cleanly, loaded {len(objs)} objects & LZ4 roundtrip OK ({len(saved)} B)!")
+          """)
+          subprocess.check_call([vpy, "-c", smoke_code])
           PY
 
       - name: Set up Gradle 8.4

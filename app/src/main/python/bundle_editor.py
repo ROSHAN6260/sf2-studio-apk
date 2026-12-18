@@ -33,25 +33,31 @@ class _DummyFmod(types.ModuleType):
         return None
 
 
-if "fmod_toolkit" not in sys.modules:
-    sys.modules["fmod_toolkit"] = _DummyFmod("fmod_toolkit")
+if "fmod_toolkit" not in sys.modules and importlib.util.find_spec("fmod_toolkit") is None:
+    _df = _DummyFmod("fmod_toolkit")
+    _df.__path__ = []
+    sys.modules["fmod_toolkit"] = _df
 
 UnityPy = None
 Image = None
+UNITYPY_IMPORT_ERROR = ""
 
 
 def reload_runtime_modules():
-    global UnityPy, Image
+    global UnityPy, Image, UNITYPY_IMPORT_ERROR
     importlib.invalidate_caches()
     try:
         import UnityPy as _up
         UnityPy = _up
-    except ImportError:
+        UNITYPY_IMPORT_ERROR = ""
+    except Exception as _e:
         UnityPy = None
+        UNITYPY_IMPORT_ERROR = f"{type(_e).__name__}: {_e}"
+        print(f"[ERROR] UnityPy import failed: {UNITYPY_IMPORT_ERROR}", flush=True)
     try:
         from PIL import Image as _im
         Image = _im
-    except ImportError:
+    except Exception:
         Image = None
 
 
@@ -3231,6 +3237,10 @@ def handle_get(handler, parsed, qs):
         handler.send_json({"files": files_out})
 
     elif parsed.path == "/api/load_path":
+        if UnityPy is None:
+            reload_runtime_modules()
+        if UnityPy is None:
+            return handler.send_json({"error": f"UnityPy load nahi hua: {UNITYPY_IMPORT_ERROR or 'missing dependency'}"}, 500)
         raw_p = qs.get("path", [""])[0]
         p = resolve_bundle_path(raw_p)
         if not os.path.isfile(p):
@@ -3449,6 +3459,10 @@ def handle_get(handler, parsed, qs):
 
 def handle_post(handler, parsed, qs, body):
     if parsed.path == "/api/load_upload":
+        if UnityPy is None:
+            reload_runtime_modules()
+        if UnityPy is None:
+            return handler.send_json({"error": f"UnityPy load nahi hua: {UNITYPY_IMPORT_ERROR or 'missing dependency'}"}, 500)
         fname = qs.get("name", ["bundle.unity3d"])[0]
         env = UnityPy.load(body)
         handler.send_json(index_env(env, fname))
