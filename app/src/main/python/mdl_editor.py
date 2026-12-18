@@ -994,8 +994,7 @@ MDL_HTML_PAGE = r"""<!DOCTYPE html>
     <button class="btn" onclick="sendModelToBundleQueue()" title="Seedha Bundle Queue (gamedata/models) mein bhejein">+ To Bundle</button>
     <button class="btn purple" onclick="exportXml(true)">Save XML</button>
     <button class="btn warn" onclick="exportXml(false)">Export</button>
-    <button class="btn danger" onclick="stopServer()">Stop</button>
-  </div>
+</div>
 </header>
 
 <div id="viewportWrap">

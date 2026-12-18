@@ -28,6 +28,7 @@ import android.webkit.WebViewClient;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
@@ -88,6 +89,12 @@ public class MainActivity extends Activity {
         splashView.setGravity(Gravity.CENTER);
         splashView.setPadding(64, 64, 64, 64);
         splashView.setBackgroundColor(Color.parseColor("#090d16"));
+
+        ImageView logoView = new ImageView(this);
+        logoView.setImageResource(R.mipmap.ic_launcher);
+        LinearLayout.LayoutParams logoLp = new LinearLayout.LayoutParams(240, 240);
+        logoLp.bottomMargin = 28;
+        splashView.addView(logoView, logoLp);
 
         TextView title = new TextView(this);
         title.setText("SF2 All-in-One Studio V3.2 Pro");
@@ -199,7 +206,6 @@ public class MainActivity extends Activity {
                 activePort = port;
                 final String url = "http://127.0.0.1:" + port + "/";
                 uiHandler.post(() -> {
-                    splashView.setVisibility(View.GONE);
                     webView.setVisibility(View.VISIBLE);
                     webView.loadUrl(url);
                 });
@@ -238,6 +244,18 @@ public class MainActivity extends Activity {
                     return true;
                 }
                 return false;
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                if (splashView != null && splashView.getVisibility() == View.VISIBLE) {
+                    splashView.animate()
+                            .alpha(0f)
+                            .setDuration(260)
+                            .withEndAction(() -> splashView.setVisibility(View.GONE))
+                            .start();
+                }
             }
         });
 
@@ -391,5 +409,17 @@ public class MainActivity extends Activity {
         } else {
             super.onBackPressed();
         }
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        new Thread(() -> {
+            try {
+                if (Python.isStarted()) {
+                    Python.getInstance().getModule("android_entry").callAttr("stop_server");
+                }
+            } catch (Throwable ignored) {}
+        }).start();
     }
 }

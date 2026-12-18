@@ -2151,7 +2151,6 @@ HTML_PAGE = r"""<!DOCTYPE html>
     <button class="btn blue" id="extractAllBtn" disabled onclick="extractAllBundle()">Extract All</button>
     <button class="btn purple" id="saveSdBtn" disabled onclick="saveToSdcard()">Save Bundle</button>
     <button class="btn" id="exportBtn" disabled onclick="exportBundle()">Download</button>
-    <button class="btn danger" onclick="stopServer()">Stop</button>
   </div>
 </header>
 
