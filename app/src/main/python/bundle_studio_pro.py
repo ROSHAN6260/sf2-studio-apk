@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """
-SF2 Asset Bundle Studio Pro v4.2 — Dedicated Standalone Server
-Runs on http://127.0.0.1:8080/ with Universal Texture Decoder, FSB5 Vorbis & SOUNDS_JUNE Audio,
-MAJA_LOVE Font Auto-Scaler, Auto .bak Backups, Quick MDL XML Replace & Hybrid Termux Bridge!
+SF2 Asset Bundle Studio Pro v4.3 — Dedicated Standalone + Full-Auto Hybrid Server
 """
+import base64
 import http.server
 import json
 import os
 import socketserver
 import threading
+import traceback
 import urllib.parse
 
 import bundle_editor
@@ -16,6 +16,18 @@ import bundle_editor
 PORT = 8080
 BASE_DIR = "/sdcard/SF2"
 SERVER_REF = {"httpd": None}
+
+
+def _read_exact(rfile, length):
+    chunks = []
+    rem = int(length or 0)
+    while rem > 0:
+        part = rfile.read(min(rem, 65536))
+        if not part:
+            break
+        chunks.append(part)
+        rem -= len(part)
+    return b"".join(chunks)
 
 
 class ReusableHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
@@ -46,38 +58,50 @@ class BundleHandler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self):
-        parsed = urllib.parse.urlparse(self.path)
-        qs = urllib.parse.parse_qs(parsed.query)
-        if parsed.path in ("/", "/index.html"):
-            return self.send_html(bundle_editor.HTML_PAGE)
-        if parsed.path == "/api/ping":
-            return self.send_json({"ok": True, "version": "4.0"})
-        if parsed.path == "/api/shutdown":
-            self.send_json({"ok": True})
-            threading.Thread(
-                target=lambda: SERVER_REF["httpd"] and SERVER_REF["httpd"].shutdown(),
-                daemon=True,
-            ).start()
-            return
-        if bundle_editor.handle_get(self, parsed, qs):
-            return
-        self.send_json({"error": f"Not found: {parsed.path}"}, 404)
+        try:
+            parsed = urllib.parse.urlparse(self.path)
+            qs = urllib.parse.parse_qs(parsed.query)
+            if parsed.path in ("/", "/index.html"):
+                return self.send_html(bundle_editor.HTML_PAGE)
+            if parsed.path == "/api/ping":
+                return self.send_json({"ok": True, "version": "4.3"})
+            if parsed.path == "/api/shutdown":
+                self.send_json({"ok": True})
+                threading.Thread(
+                    target=lambda: SERVER_REF["httpd"] and SERVER_REF["httpd"].shutdown(),
+                    daemon=True,
+                ).start()
+                return
+            if bundle_editor.handle_get(self, parsed, qs):
+                return
+            self.send_json({"error": f"Not found: {parsed.path}"}, 404)
+        except Exception as e:
+            traceback.print_exc()
+            try:
+                self.send_json({"error": f"{type(e).__name__}: {e}"}, 500)
+            except Exception:
+                pass
 
     def do_POST(self):
-        parsed = urllib.parse.urlparse(self.path)
-        qs = urllib.parse.parse_qs(parsed.query)
-        length = int(self.headers.get("Content-Length") or 0)
-        body = self.rfile.read(length) if length > 0 else b""
-        if bundle_editor.handle_post(self, parsed, qs, body):
-            return
-        self.send_json({"error": f"Not found: {parsed.path}"}, 404)
-
+        try:
+            parsed = urllib.parse.urlparse(self.path)
+            qs = urllib.parse.parse_qs(parsed.query)
+            length = int(self.headers.get("Content-Length") or 0)
+            body = _read_exact(self.rfile, length) if length > 0 else b""
+            if bundle_editor.handle_post(self, parsed, qs, body):
+                return
+            self.send_json({"error": f"Not found: {parsed.path}"}, 404)
+        except Exception as e:
+            traceback.print_exc()
+            try:
+                self.send_json({"error": f"{type(e).__name__}: {e}"}, 500)
+            except Exception:
+                pass
 
 
 def sync_termux_helper_to_sdcard():
-    """Unconditionally writes embedded sf2_termux_helper.py to /sdcard/SF2/.sf2_bundle_studio/ (works inside Chaquopy!)."""
+    """Unconditionally writes embedded sf2_termux_helper.py to /sdcard/SF2/.sf2_bundle_studio/."""
     try:
-        import base64
         import _embedded_helper
         data = base64.b64decode(_embedded_helper.HELPER_B64)
         dst_dir = os.path.join(BASE_DIR, ".sf2_bundle_studio")
@@ -90,6 +114,7 @@ def sync_termux_helper_to_sdcard():
     except Exception as e:
         print(f"[WARN] sync_termux_helper_to_sdcard: {e}", flush=True)
         return ""
+
 
 def start_server(preferred_port=PORT):
     os.makedirs(BASE_DIR, exist_ok=True)
@@ -109,7 +134,7 @@ def start_server(preferred_port=PORT):
 if __name__ == "__main__":
     httpd, bound_port = start_server(PORT)
     print(f"\n========================================================")
-    print(f"  SF2 Asset Bundle Studio Pro v4.2 (UAB Edition)")
+    print(f"  SF2 Asset Bundle Studio Pro v4.3 (Full Auto Edition)")
     print(f"  Open in Chrome: http://127.0.0.1:{bound_port}/")
     print(f"========================================================\n", flush=True)
     try:

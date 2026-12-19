@@ -112,7 +112,7 @@ public class MainActivity extends Activity {
         splashView.addView(title);
 
         TextView badge = new TextView(this);
-        badge.setText("v4.2  •  Universal TexDec • FSB5 Vorbis & SOUNDS_JUNE");
+        badge.setText("v4.3  •  Universal TexDec • FSB5 Vorbis & SOUNDS_JUNE");
         badge.setTextColor(Color.parseColor("#38bdf8"));
         badge.setTextSize(12.5f);
         badge.setGravity(Gravity.CENTER);
@@ -205,6 +205,9 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (activePort > 0) {
+            ensureTermuxHelperRunningAsync();
+        }
         if (activePort == 0 && hasStoragePermission() && permBtn.getVisibility() == View.VISIBLE) {
             permBtn.setVisibility(View.GONE);
             startEmbeddedStudio();
@@ -227,6 +230,7 @@ public class MainActivity extends Activity {
                 entry.callAttr("set_native_lib_dir", getApplicationInfo().nativeLibraryDir);
                 int port = entry.callAttr("start_server", 8080).toInt();
                 activePort = port;
+                ensureTermuxHelperRunningAsync();
                 final String url = "http://127.0.0.1:" + port + "/";
                 uiHandler.post(() -> {
                     webView.setVisibility(View.VISIBLE);
@@ -400,6 +404,22 @@ public class MainActivity extends Activity {
         }
     }
 
+
+    private void ensureTermuxHelperRunningAsync() {
+        if (!hasTermuxPermission()) return;
+        new Thread(() -> {
+            try {
+                HttpURLConnection c = (HttpURLConnection) new URL("http://127.0.0.1:8090/bridge/ping").openConnection();
+                c.setConnectTimeout(500);
+                c.setReadTimeout(500);
+                int code = c.getResponseCode();
+                c.disconnect();
+                if (code == 200) return;
+            } catch (Throwable ignored) {}
+            String cmd = "nohup python /sdcard/SF2/.sf2_bundle_studio/sf2_termux_helper.py >/dev/null 2>&1 &";
+            launchTermuxCommand(cmd, true);
+        }).start();
+    }
 
     private boolean isTermuxInstalled() {
         try {

@@ -976,6 +976,95 @@ def build_fsb5_imaadpcm_from_wav(wav_bytes: bytes, target_rate=None, target_chan
     return _build_fsb5_simple(adpcm_bytes, channels, framerate, padded_frames, 7, 2, f"FSB5-IMAADPCM-{framerate}Hz-{channels}ch")
 
 
+def _parse_any_wav_to_pcm16_wav(raw_bytes: bytes):
+    """Pure-Python universal WAV normalizer: handles 8-bit, 16-bit, 24-bit, 32-bit PCM AND 32-bit IEEE Float WAV!"""
+    if len(raw_bytes) < 44 or raw_bytes[:4] != b"RIFF" or raw_bytes[8:12] != b"WAVE":
+        return None
+    pos = 12
+    fmt_tag = channels = rate = bps = None
+    data_chunk = None
+    while pos + 8 <= len(raw_bytes):
+        cid = raw_bytes[pos : pos + 4]
+        csz = struct.unpack_from("<I", raw_bytes, pos + 4)[0]
+        pos += 8
+        cdata = raw_bytes[pos : pos + csz]
+        pos += csz + (csz & 1)
+        if cid == b"fmt " and len(cdata) >= 16:
+            fmt_tag, channels, rate, _br, _ba, bps = struct.unpack_from("<HHIIHH", cdata, 0)
+            if fmt_tag == 0xFFFE and len(cdata) >= 26:  # WAVE_FORMAT_EXTENSIBLE
+                sub_tag = struct.unpack_from("<H", cdata, 24)[0]
+                fmt_tag = sub_tag
+        elif cid == b"data":
+            data_chunk = cdata
+    if not data_chunk or not channels or not rate or not bps:
+        return None
+    if fmt_tag == 1 and bps == 16:
+        # Rebuild clean standard WAV so Python wave.open never chokes on extra metadata chunks
+        out_io = io.BytesIO()
+        with wave.open(out_io, "wb") as wf:
+            wf.setnchannels(channels); wf.setsampwidth(2); wf.setframerate(rate)
+            wf.writeframes(data_chunk[: (len(data_chunk) // (2 * channels)) * (2 * channels)])
+        return out_io.getvalue()
+    pcm16 = None
+    if fmt_tag == 1 and bps == 8:
+        pcm16 = struct.pack(f"<{len(data_chunk)}h", *((b - 128) << 8 for b in data_chunk))
+    elif fmt_tag == 1 and bps == 24:
+        cnt = len(data_chunk) // 3
+        out = bytearray(cnt * 2)
+        for i in range(cnt):
+            # Top 16 bits of little-endian signed 24-bit sample
+            out[i * 2] = data_chunk[i * 3 + 1]
+            out[i * 2 + 1] = data_chunk[i * 3 + 2]
+        pcm16 = bytes(out)
+    elif fmt_tag == 1 and bps == 32:
+        cnt = len(data_chunk) // 4
+        vals = struct.unpack_from(f"<{cnt}i", data_chunk)
+        pcm16 = struct.pack(f"<{cnt}h", *(v >> 16 for v in vals))
+    elif fmt_tag == 3 and bps == 32:  # IEEE 32-bit float WAV
+        cnt = len(data_chunk) // 4
+        vals = struct.unpack_from(f"<{cnt}f", data_chunk)
+        pcm16 = struct.pack(f"<{cnt}h", *(max(-32768, min(32767, int(v * 32767.0))) for v in vals))
+    if pcm16 is None:
+        return None
+    frame_bytes = 2 * channels
+    pcm16 = pcm16[: (len(pcm16) // frame_bytes) * frame_bytes]
+    out_io = io.BytesIO()
+    with wave.open(out_io, "wb") as wf:
+        wf.setnchannels(channels); wf.setsampwidth(2); wf.setframerate(rate)
+        wf.writeframes(pcm16)
+    return out_io.getvalue()
+
+
+def _decode_audio_via_termux_bridge(raw_bytes: bytes, ext: str, t_rate: int, t_ch: int):
+    payload = json.dumps({
+        "raw_b64": base64.b64encode(raw_bytes).decode("ascii"),
+        "ext": ext or ".audio", "rate": t_rate, "channels": t_ch,
+    }).encode("utf-8")
+    last_err = ""
+    for attempt in range(2):
+        try:
+            req = urllib.request.Request(
+                "http://127.0.0.1:8090/bridge/audio_decode",
+                data=payload, headers={"Content-Type": "application/json"}, method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=90) as resp:
+                if resp.status == 200:
+                    return resp.read(), ""
+        except urllib.error.HTTPError as he:
+            try:
+                err_d = json.loads(he.read().decode("utf-8", "ignore"))
+                last_err = err_d.get("error", str(he))
+            except Exception:
+                last_err = str(he)
+            break
+        except Exception as e:
+            last_err = str(e)
+            if attempt == 0:
+                import time
+                time.sleep(1.0)
+    return None, last_err
+
+
 def convert_audio_to_fsb5(raw_bytes: bytes, filename: str, audio_mode: str = "auto_adpcm"):
     if raw_bytes[:4] == b"FSB5":
         return raw_bytes, parse_fsb5_header(raw_bytes)
@@ -983,9 +1072,12 @@ def convert_audio_to_fsb5(raw_bytes: bytes, filename: str, audio_mode: str = "au
     ext = os.path.splitext((filename or "").lower())[1]
 
     if audio_mode not in ("force_adpcm_mono", "force_pcm_mono", "pcm_44k") and (ext == ".ogg" or raw_bytes[:4] == b"OggS"):
-        fsb_vorb, vmeta = try_build_fsb5_vorbis_from_ogg(raw_bytes)
-        if fsb_vorb is not None:
-            return fsb_vorb, vmeta
+        try:
+            fsb_vorb, vmeta = try_build_fsb5_vorbis_from_ogg(raw_bytes)
+            if fsb_vorb is not None:
+                return fsb_vorb, vmeta
+        except Exception:
+            pass
 
     use_adpcm = audio_mode in ("auto_adpcm", "force_adpcm_mono")
     if audio_mode in ("force_adpcm_mono", "force_pcm_mono"):
@@ -997,19 +1089,26 @@ def convert_audio_to_fsb5(raw_bytes: bytes, filename: str, audio_mode: str = "au
     else:
         t_rate, t_ch = 44100, 1 if use_adpcm else 2
 
+    # 1. Try direct WAV (8-bit, 16-bit, 24-bit, 32-bit PCM & 32-bit Float WAV — works 100% offline!)
     if ext == ".wav" or raw_bytes[:4] == b"RIFF":
-        if use_adpcm:
-            return build_fsb5_imaadpcm_from_wav(
-                raw_bytes,
-                target_rate=t_rate if audio_mode == "force_adpcm_mono" else None,
-                target_channels=t_ch if audio_mode == "force_adpcm_mono" else None,
-            )
-        if audio_mode in ("auto_44k_stereo", "pcm_44k"):
-            return build_fsb5_pcm16_from_wav(raw_bytes)
-        return build_fsb5_pcm16_from_wav(raw_bytes, target_rate=t_rate, target_channels=t_ch)
+        try:
+            norm_wav = _parse_any_wav_to_pcm16_wav(raw_bytes) or raw_bytes
+            if use_adpcm:
+                return build_fsb5_imaadpcm_from_wav(
+                    norm_wav,
+                    target_rate=t_rate if audio_mode == "force_adpcm_mono" else None,
+                    target_channels=t_ch if audio_mode == "force_adpcm_mono" else None,
+                )
+            if audio_mode in ("auto_44k_stereo", "pcm_44k"):
+                return build_fsb5_pcm16_from_wav(norm_wav)
+            return build_fsb5_pcm16_from_wav(norm_wav, target_rate=t_rate, target_channels=t_ch)
+        except Exception as wav_err:
+            print(f"[Audio] Direct WAV parse failed for {filename} ({wav_err}) -> falling back to FFmpeg/Termux Bridge...", flush=True)
 
+    # 2. Local FFmpeg or Automatic Termux Hybrid Audio Bridge (handles MP3, M4A, AAC, FLAC, OPUS, ADPCM WAV, etc.)
     ffmpeg_bin = shutil.which("ffmpeg")
     wav_bytes = None
+    bridge_err = ""
     if ffmpeg_bin:
         with tempfile.TemporaryDirectory() as tmpdir:
             in_p = os.path.join(tmpdir, "in" + (ext or ".audio"))
@@ -1017,30 +1116,18 @@ def convert_audio_to_fsb5(raw_bytes: bytes, filename: str, audio_mode: str = "au
             with open(in_p, "wb") as f:
                 f.write(raw_bytes)
             subprocess.run(
-                [ffmpeg_bin, "-y", "-i", in_p, "-acodec", "pcm_s16le", "-ar", str(t_rate), "-ac", str(t_ch), out_p],
+                [ffmpeg_bin, "-y", "-i", in_p, "-vn", "-acodec", "pcm_s16le", "-ar", str(t_rate), "-ac", str(t_ch), out_p],
                 check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             )
             with open(out_p, "rb") as f:
                 wav_bytes = f.read()
     else:
-        # Hybrid Termux Audio Bridge fallback (http://127.0.0.1:8090/bridge/audio_decode)
-        try:
-            payload = json.dumps({
-                "raw_b64": base64.b64encode(raw_bytes).decode("ascii"),
-                "ext": ext or ".audio", "rate": t_rate, "channels": t_ch,
-            }).encode("utf-8")
-            req = urllib.request.Request(
-                "http://127.0.0.1:8090/bridge/audio_decode",
-                data=payload, headers={"Content-Type": "application/json"}, method="POST",
-            )
-            with urllib.request.urlopen(req, timeout=20) as resp:
-                if resp.status == 200:
-                    wav_bytes = resp.read()
-        except Exception:
-            wav_bytes = None
+        wav_bytes, bridge_err = _decode_audio_via_termux_bridge(raw_bytes, ext or ".audio", t_rate, t_ch)
+
     if not wav_bytes:
         raise RuntimeError(
-            f"{ext or 'Audio'} decode karne ke liye 'Libraries & Backups' tab se Termux FFmpeg (1-Click) install/start karein — ya seedha .ogg / .wav select karein!"
+            f"'{filename}' ({ext or 'Audio'}) decode nahi ho paya ({bridge_err or 'Termux FFmpeg unavailable'}). "
+            f"App restart karein ya Libraries tab mein Scan Now dabayein."
         )
     if use_adpcm:
         return build_fsb5_imaadpcm_from_wav(wav_bytes)
@@ -1305,7 +1392,28 @@ def apply_texture_smart(tex_obj, img, tex_fmt="RGBA32", new_name=None, stream_bu
                 raw_bytes = bytes(enc_bytes)
                 final_fmt = int(out_tf)
         except Exception as e:
-            print(f"[TextureEncode] {tex_fmt} fallback to RGBA32 ({e})")
+            if target_id in (48, 50, 51):
+                bx = {48: 4, 50: 6, 51: 8}[target_id]
+                try:
+                    flipped = rgba_img.transpose(Image.FLIP_TOP_BOTTOM).tobytes()
+                    epayload = json.dumps({
+                        "w": w, "h": h, "bx": bx, "by": bx,
+                        "rgba_b64": base64.b64encode(flipped).decode("ascii"),
+                    }).encode("utf-8")
+                    ereq = urllib.request.Request(
+                        "http://127.0.0.1:8090/bridge/encode_tex",
+                        data=epayload, headers={"Content-Type": "application/json"}, method="POST",
+                    )
+                    with urllib.request.urlopen(ereq, timeout=45) as eresp:
+                        if eresp.status == 200:
+                            enc_b = eresp.read()
+                            if enc_b:
+                                raw_bytes = enc_b
+                                final_fmt = target_id
+                except Exception:
+                    pass
+            if raw_bytes is None:
+                print(f"[TextureEncode] {tex_fmt} fallback to RGBA32 ({e})")
 
     if raw_bytes is None:
         raw_bytes = rgba_img.transpose(Image.FLIP_TOP_BOTTOM).tobytes()
@@ -2165,7 +2273,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
   <div class="brand">
     <div class="logo-dot" style="background:linear-gradient(135deg,#0284c7,#06b6d4); box-shadow:0 4px 14px rgba(6,182,212,0.35);">UAB</div>
     <div>
-      <h1>SF2 Bundle Studio <span style="color:#38bdf8; font-size:12px;">v4.2 Pro</span></h1>
+      <h1>SF2 Bundle Studio <span style="color:#38bdf8; font-size:12px;">v4.3 Pro</span></h1>
       <div style="font-size:10.5px; color:#94a3b8; margin-top:1px;">by <strong style="color:#38bdf8;">Roshan X</strong> <span style="opacity:0.75;">• Universal TexDec • FSB5 Vorbis &amp; SOUNDS_JUNE</span></div>
     </div>
     <button class="badge" id="libStatusPill" style="cursor:pointer;" onclick="switchTab('libs', document.getElementById('tabBtn-libs'))">Libs: Checking...</button>
@@ -2190,7 +2298,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
   <button class="btn blue" onclick="loadFromPath()">Load Path</button>
   <button class="btn sec" onclick="refreshBundleList()" title="Refresh folder list">&#8635;</button>
 </div>
-<div id="status">Ready v4.2 Pro — Universal Texture Decoder (RGB/RGBA/RGB565/ETC1/ETC2/ASTC/DXT) + FSB5 Vorbis &amp; SOUNDS_JUNE Audio!</div>
+<div id="status">Ready v4.3 Pro — Universal Texture Decoder (RGB/RGBA/RGB565/ETC1/ETC2/ASTC/DXT) + FSB5 Vorbis &amp; SOUNDS_JUNE Audio!</div>
 <div id="missingLibBanner" style="display:none; padding:8px 14px; background:#1e1b11; border-bottom:1px solid #f59e0b; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; font-size:12px;">
   <span id="missingLibText" style="color:#fde68a;">Termux mein optional libraries/helper check kar sakte hain.</span>
   <div style="display:flex; gap:6px; flex-wrap:wrap;">
@@ -2490,7 +2598,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
 </div>
 
 <footer style="text-align:center; padding:10px 14px; font-size:11px; color:#64748b; border-top:1px solid #1e293b; margin-top:auto;">
-  SF2 Asset Bundle Studio Pro v4.2 • Created by <strong style="color:#38bdf8;">Roshan X</strong> <span style="opacity:0.75;">| Universal TexDec + FSB5 Vorbis &amp; SOUNDS_JUNE + Hybrid Termux Bridge</span>
+  SF2 Asset Bundle Studio Pro v4.3 • Created by <strong style="color:#38bdf8;">Roshan X</strong> <span style="opacity:0.75;">| Universal TexDec + FSB5 Vorbis &amp; SOUNDS_JUNE + Hybrid Termux Bridge</span>
 </footer>
 
 <script>
@@ -3110,7 +3218,7 @@ async function buildNewBundle(saveDirect) {
   if (!NEW_IMGS.length && !NEW_TXTS.length && !NEW_AUDS.length && !allAtlases.length) return alert('Kam se kam 1 asset add karein!');
   const bname = document.getElementById('newBundleName').value.trim() || 'CUSTOM_BUNDLE';
   document.getElementById('btnBuildDl').disabled = true; document.getElementById('btnBuildSd').disabled = true;
-  setStatus(`Packing into "${bname}" (LZ4 + FSB5 Vorbis)...`);
+  setStatus(`Packing ${NEW_IMGS.length + NEW_TXTS.length + NEW_AUDS.length + allAtlases.length} assets into "${bname}" (FSB5 Audio + ASTC/LZ4)... thoda wait karein`);
   try {
     const res = await fetch('/api/create_bundle', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -3318,7 +3426,12 @@ async function refreshHybridLibsAndBackups(showBannerIfNeeded = false) {
     const pill = document.getElementById('libStatusPill');
     const missCount = (st.missing || []).length;
     if (pill) {
-      if (st.termux_connected && missCount === 0) {
+      if (st.termux_connected && st.termux_installing) {
+        pill.textContent = `Auto-Installing ${st.termux_current || 'Libs'}...`;
+        pill.style.borderColor = 'rgba(56,189,248,0.75)';
+        pill.style.color = '#38bdf8';
+        setTimeout(() => refreshHybridLibsAndBackups(false), 2500);
+      } else if (st.termux_connected && missCount === 0) {
         pill.textContent = 'All Ready • Auto Connected';
         pill.style.borderColor = 'rgba(16,185,129,0.75)';
         pill.style.color = '#34d399';
@@ -3709,6 +3822,8 @@ def _get_hybrid_status():
         {"id": "fsb5_audio", "label": "FSB5 Vorbis + SOUNDS_JUNE", "ok": True, "where": "Built-in APK", "desc": "169 Vorbis Profiles + IMA-ADPCM + PCM16"},
     ]
     termux_connected = False
+    termux_installing = False
+    termux_current = ""
     termux_items = [
         {"id": "ffmpeg", "label": "FFmpeg", "installed": shutil.which("ffmpeg") is not None, "desc": "MP3 / M4A / FLAC / AAC Audio Decoder", "termux_pkg": "ffmpeg", "pip": None},
         {"id": "texture2ddecoder", "label": "texture2ddecoder", "installed": bool(tex_st.get("python_texture2ddecoder")), "desc": "Extra Crunch / PVRTC / ASTC Fallback", "termux_pkg": None, "pip": "texture2ddecoder"},
@@ -3721,6 +3836,8 @@ def _get_hybrid_status():
                 bdata = json.loads(r.read().decode("utf-8"))
                 termux_connected = True
                 termux_items = bdata.get("items", termux_items)
+                termux_installing = bool(bdata.get("installing"))
+                termux_current = bdata.get("current_install", "")
     except Exception:
         pass
 
@@ -3753,6 +3870,8 @@ def _get_hybrid_status():
     return {
         "apk_libs": apk_libs,
         "termux_connected": termux_connected,
+        "termux_installing": termux_installing,
+        "termux_current": termux_current,
         "termux_items": termux_items,
         "missing": missing,
         "helper_synced": os.path.isfile(helper_path),
@@ -4299,6 +4418,10 @@ def handle_post(handler, parsed, qs, body):
         })
 
     elif parsed.path == "/api/create_bundle":
+        if UnityPy is None:
+            reload_runtime_modules()
+        if UnityPy is None:
+            return handler.send_json({"error": f"UnityPy load nahi hua: {UNITYPY_IMPORT_ERROR}"}, 500)
         req = json.loads(body.decode("utf-8"))
         raw_tpl = req["template_path"]
         tpl_path = resolve_bundle_path(raw_tpl)
@@ -4449,11 +4572,13 @@ def handle_post(handler, parsed, qs, body):
         print(f"[CreateBundle] Done! {bname} -> {mb:.2f} MB{aud_note}")
 
         if save_direct:
-            out_file = os.path.join(BASE_DIR, bname)
+            out_file = os.path.join(BASE_DIR, os.path.basename(bname))
             os.makedirs(BASE_DIR, exist_ok=True)
+            bak_p = _create_auto_backup(out_file)
             with open(out_file, "wb") as f:
                 f.write(packed)
-            return handler.send_json({"status": f"Saved {out_file} ({mb:.2f} MB){aud_note}!"})
+            bak_note = f" | Backup: {os.path.basename(bak_p)}" if bak_p else ""
+            return handler.send_json({"status": f"Saved {out_file} ({mb:.2f} MB){aud_note}{bak_note}!"})
 
         handler.send_response(200)
         handler.send_header("Content-Type", "application/octet-stream")
