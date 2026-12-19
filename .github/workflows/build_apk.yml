@@ -1,4 +1,4 @@
-name: Build SF2 Bundle Studio Pro v4.1 APK
+name: Build SF2 Bundle Studio Pro v4.2 APK
 
 on:
   push:
@@ -242,18 +242,18 @@ jobs:
         with:
           gradle-version: '8.4'
 
-      - name: Build SF2 Bundle Studio Pro v4.1 APK
+      - name: Build SF2 Bundle Studio Pro v4.2 APK
         run: gradle assembleDebug --stacktrace
 
       - name: Rename & Verify Output APK
         run: |
           mkdir -p out_apk
-          cp app/build/outputs/apk/debug/app-debug.apk out_apk/SF2_Bundle_Studio_Pro_v4.1.apk
-          ls -lh out_apk/SF2_Bundle_Studio_Pro_v4.1.apk
+          cp app/build/outputs/apk/debug/app-debug.apk out_apk/SF2_Bundle_Studio_Pro_v4.2.apk
+          ls -lh out_apk/SF2_Bundle_Studio_Pro_v4.2.apk
 
       - name: Upload Bundle Studio APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: SF2_Bundle_Studio_Pro_v4.1_APK
-          path: out_apk/SF2_Bundle_Studio_Pro_v4.1.apk
+          name: SF2_Bundle_Studio_Pro_v4.2_APK
+          path: out_apk/SF2_Bundle_Studio_Pro_v4.2.apk
           retention-days: 30

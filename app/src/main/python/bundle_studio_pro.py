@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-SF2 Asset Bundle Studio Pro v4.0 — Dedicated Standalone Server
+SF2 Asset Bundle Studio Pro v4.2 — Dedicated Standalone Server
 Runs on http://127.0.0.1:8080/ with Universal Texture Decoder, FSB5 Vorbis & SOUNDS_JUNE Audio,
 MAJA_LOVE Font Auto-Scaler, Auto .bak Backups, Quick MDL XML Replace & Hybrid Termux Bridge!
 """
@@ -75,21 +75,21 @@ class BundleHandler(http.server.BaseHTTPRequestHandler):
 
 
 def sync_termux_helper_to_sdcard():
-    """Automatically writes the embedded sf2_termux_helper.py to /sdcard/SF2/.sf2_bundle_studio/ so no 2nd ZIP is ever needed."""
+    """Unconditionally writes embedded sf2_termux_helper.py to /sdcard/SF2/.sf2_bundle_studio/ (works inside Chaquopy!)."""
     try:
-        src = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sf2_termux_helper.py")
-        if not os.path.isfile(src):
-            return
+        import base64
+        import _embedded_helper
+        data = base64.b64decode(_embedded_helper.HELPER_B64)
         dst_dir = os.path.join(BASE_DIR, ".sf2_bundle_studio")
         os.makedirs(dst_dir, exist_ok=True)
         dst = os.path.join(dst_dir, "sf2_termux_helper.py")
-        with open(src, "rb") as sf:
-            data = sf.read()
         if (not os.path.isfile(dst)) or open(dst, "rb").read() != data:
             with open(dst, "wb") as df:
                 df.write(data)
-    except Exception:
-        pass
+        return dst
+    except Exception as e:
+        print(f"[WARN] sync_termux_helper_to_sdcard: {e}", flush=True)
+        return ""
 
 def start_server(preferred_port=PORT):
     os.makedirs(BASE_DIR, exist_ok=True)
@@ -109,7 +109,7 @@ def start_server(preferred_port=PORT):
 if __name__ == "__main__":
     httpd, bound_port = start_server(PORT)
     print(f"\n========================================================")
-    print(f"  SF2 Asset Bundle Studio Pro v4.0 (UAB Edition)")
+    print(f"  SF2 Asset Bundle Studio Pro v4.2 (UAB Edition)")
     print(f"  Open in Chrome: http://127.0.0.1:{bound_port}/")
     print(f"========================================================\n", flush=True)
     try:

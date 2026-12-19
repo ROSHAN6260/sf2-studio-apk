@@ -2165,7 +2165,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
   <div class="brand">
     <div class="logo-dot" style="background:linear-gradient(135deg,#0284c7,#06b6d4); box-shadow:0 4px 14px rgba(6,182,212,0.35);">UAB</div>
     <div>
-      <h1>SF2 Bundle Studio <span style="color:#38bdf8; font-size:12px;">v4.1 Pro</span></h1>
+      <h1>SF2 Bundle Studio <span style="color:#38bdf8; font-size:12px;">v4.2 Pro</span></h1>
       <div style="font-size:10.5px; color:#94a3b8; margin-top:1px;">by <strong style="color:#38bdf8;">Roshan X</strong> <span style="opacity:0.75;">• Universal TexDec • FSB5 Vorbis &amp; SOUNDS_JUNE</span></div>
     </div>
     <button class="badge" id="libStatusPill" style="cursor:pointer;" onclick="switchTab('libs', document.getElementById('tabBtn-libs'))">Libs: Checking...</button>
@@ -2190,7 +2190,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
   <button class="btn blue" onclick="loadFromPath()">Load Path</button>
   <button class="btn sec" onclick="refreshBundleList()" title="Refresh folder list">&#8635;</button>
 </div>
-<div id="status">Ready v4.1 Pro — Universal Texture Decoder (RGB/RGBA/RGB565/ETC1/ETC2/ASTC/DXT) + FSB5 Vorbis &amp; SOUNDS_JUNE Audio!</div>
+<div id="status">Ready v4.2 Pro — Universal Texture Decoder (RGB/RGBA/RGB565/ETC1/ETC2/ASTC/DXT) + FSB5 Vorbis &amp; SOUNDS_JUNE Audio!</div>
 <div id="missingLibBanner" style="display:none; padding:8px 14px; background:#1e1b11; border-bottom:1px solid #f59e0b; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; font-size:12px;">
   <span id="missingLibText" style="color:#fde68a;">Termux mein optional libraries/helper check kar sakte hain.</span>
   <div style="display:flex; gap:6px; flex-wrap:wrap;">
@@ -2490,7 +2490,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
 </div>
 
 <footer style="text-align:center; padding:10px 14px; font-size:11px; color:#64748b; border-top:1px solid #1e293b; margin-top:auto;">
-  SF2 Asset Bundle Studio Pro v4.0 • Created by <strong style="color:#38bdf8;">Roshan X</strong> <span style="opacity:0.75;">| Universal TexDec + FSB5 Vorbis &amp; SOUNDS_JUNE + Hybrid Termux Bridge</span>
+  SF2 Asset Bundle Studio Pro v4.2 • Created by <strong style="color:#38bdf8;">Roshan X</strong> <span style="opacity:0.75;">| Universal TexDec + FSB5 Vorbis &amp; SOUNDS_JUNE + Hybrid Termux Bridge</span>
 </footer>
 
 <script>
@@ -3303,11 +3303,12 @@ loadMajaRefStatus();
 <script>
 
 // ==============================================================================
-// v4.0 HYBRID LIBRARIES, 1-CLICK TERMUX INSTALLER, BACKUPS & QUICK MDL XML
+// v4.2 FULLY AUTOMATIC HYBRID TERMUX BRIDGE, AUTO-INSTALL & BACKUPS
 // ==============================================================================
 let LAST_HYBRID_STATUS = null;
+let AUTO_BOOT_DONE = false;
 
-async function refreshHybridLibsAndBackups(showBannerIfMissing = false) {
+async function refreshHybridLibsAndBackups(showBannerIfNeeded = false) {
   try {
     const [rLib, rBak] = await Promise.all([fetch('/api/hybrid_status'), fetch('/api/backups')]);
     const st = await rLib.json();
@@ -3317,11 +3318,19 @@ async function refreshHybridLibsAndBackups(showBannerIfMissing = false) {
     const pill = document.getElementById('libStatusPill');
     const missCount = (st.missing || []).length;
     if (pill) {
-      pill.textContent = st.termux_connected
-        ? (missCount ? `Termux: ${missCount} Missing` : 'All Libs Ready')
-        : 'APK Ready • Termux Opt.';
-      pill.style.borderColor = missCount ? 'rgba(245,158,11,0.55)' : 'rgba(16,185,129,0.55)';
-      pill.style.color = missCount ? '#fbbf24' : '#34d399';
+      if (st.termux_connected && missCount === 0) {
+        pill.textContent = 'All Ready • Auto Connected';
+        pill.style.borderColor = 'rgba(16,185,129,0.75)';
+        pill.style.color = '#34d399';
+      } else if (st.termux_connected) {
+        pill.textContent = `Connected • ${missCount} Missing`;
+        pill.style.borderColor = 'rgba(245,158,11,0.65)';
+        pill.style.color = '#fbbf24';
+      } else {
+        pill.textContent = 'APK Ready • Auto Bridge';
+        pill.style.borderColor = 'rgba(56,189,248,0.55)';
+        pill.style.color = '#38bdf8';
+      }
     }
 
     const apkGrid = document.getElementById('apkLibsGrid');
@@ -3338,8 +3347,10 @@ async function refreshHybridLibsAndBackups(showBannerIfMissing = false) {
 
     const tBadge = document.getElementById('termuxBridgeBadge');
     if (tBadge) {
-      tBadge.textContent = st.termux_connected ? 'Termux Bridge: Connected' : 'Termux Helper: Standby';
-      tBadge.style.color = st.termux_connected ? '#34d399' : '#fbbf24';
+      tBadge.textContent = st.termux_connected
+        ? (missCount === 0 ? 'Auto-Connected • All Ready' : `Auto-Connected • ${missCount} Missing`)
+        : 'Termux Helper: Standby';
+      tBadge.style.color = st.termux_connected ? (missCount === 0 ? '#34d399' : '#fbbf24') : '#94a3b8';
     }
 
     const tGrid = document.getElementById('termuxLibsGrid');
@@ -3348,7 +3359,7 @@ async function refreshHybridLibsAndBackups(showBannerIfMissing = false) {
         <div style="background:#0b1220; border:1px solid ${x.installed ? '#14532d' : '#78350f'}; border-radius:8px; padding:8px 10px;">
           <div style="display:flex; justify-content:space-between; font-size:12px; font-weight:700;">
             <span>${escapeHtml(x.label)}</span>
-            <span style="color:${x.installed ? '#34d399' : '#fbbf24'};">${x.installed ? 'Installed' : 'Optional'}</span>
+            <span style="color:${x.installed ? '#34d399' : '#fbbf24'};">${x.installed ? 'Installed' : 'Missing'}</span>
           </div>
           <div style="font-size:10.5px; color:#94a3b8; margin-top:3px;">${escapeHtml(x.desc)}</div>
         </div>`).join('');
@@ -3357,13 +3368,24 @@ async function refreshHybridLibsAndBackups(showBannerIfMissing = false) {
     const cmdBox = document.getElementById('termuxCmdPreview');
     if (cmdBox && st.allinone_cmd) cmdBox.textContent = st.allinone_cmd;
 
-    // Show non-blocking 1-click prompt if optional Termux libs missing & user hasn't skipped
+    // Smart Banner: ONLY show if something is genuinely missing or one-time Termux setup is needed!
+    // If Termux is auto-connected & all libraries are installed -> ZERO popups / banners!
     const banner = document.getElementById('missingLibBanner');
-    if (showBannerIfMissing && banner && missCount > 0 && !sessionStorage.getItem('sf2_skip_lib_prompt')) {
-      const mNames = (st.termux_items || []).filter(x => !x.installed).map(x => x.label).join(', ');
-      document.getElementById('missingLibText').textContent =
-        `Termux mein optional libraries missing hain (${mNames}). Kya aap 1-Click se install karna chahte hain?`;
-      banner.style.display = 'flex';
+    if (banner) {
+      if (st.termux_connected && missCount === 0) {
+        banner.style.display = 'none';
+      } else if (showBannerIfNeeded && !sessionStorage.getItem('sf2_skip_lib_prompt')) {
+        if (st.termux_connected && missCount > 0) {
+          const mNames = (st.termux_items || []).filter(x => !x.installed).map(x => x.label).join(', ');
+          document.getElementById('missingLibText').textContent =
+            `Termux Connected! Sirf ye missing hain: ${mNames}. Kya 1-Click auto-install karein?`;
+          banner.style.display = 'flex';
+        } else if (!st.termux_connected) {
+          document.getElementById('missingLibText').textContent =
+            `Termux Auto-Bridge ke liye ek baar setup/permission allow karein (uske baad har baar auto-start hoga):`;
+          banner.style.display = 'flex';
+        }
+      }
     }
 
     const bList = document.getElementById('backupsList');
@@ -3382,8 +3404,53 @@ async function refreshHybridLibsAndBackups(showBannerIfMissing = false) {
           </div>`).join('');
       }
     }
-  } catch (e) {}
+    return st;
+  } catch (e) {
+    return null;
+  }
 }
+
+async function autoBootstrapTermuxBridge() {
+  if (AUTO_BOOT_DONE) return;
+  AUTO_BOOT_DONE = true;
+  let st = await refreshHybridLibsAndBackups(false);
+  if (st && st.termux_connected) {
+    // Already running! Only show banner if a library is actually missing
+    if ((st.missing || []).length > 0) await refreshHybridLibsAndBackups(true);
+    return;
+  }
+  // Not connected yet -> silently auto-start Termux Helper in background if permission is granted!
+  if (window.AndroidTermux && typeof window.AndroidTermux.autoStartHelper === 'function') {
+    const started = window.AndroidTermux.autoStartHelper();
+    if (started) {
+      const pill = document.getElementById('libStatusPill');
+      if (pill) pill.textContent = 'Starting Helper...';
+      for (let i = 0; i < 6; i++) {
+        await new Promise(r => setTimeout(r, 900));
+        st = await refreshHybridLibsAndBackups(false);
+        if (st && st.termux_connected) {
+          if ((st.missing || []).length === 0) {
+            setStatus('Termux Helper auto-connected! Saari libraries ready hain.');
+          } else {
+            await refreshHybridLibsAndBackups(true);
+          }
+          return;
+        }
+      }
+    }
+  }
+  // Could not auto-start (permission not granted or allow-external-apps not enabled yet) -> show clean 1-time prompt
+  await refreshHybridLibsAndBackups(true);
+}
+
+// Callback triggered by MainActivity right after user taps "Allow" on Termux permission dialog!
+window.onTermuxPermResult = async function(granted) {
+  if (granted) {
+    setStatus('Termux permission mil gayi! Helper auto-start ho raha hai...');
+    AUTO_BOOT_DONE = false;
+    await autoBootstrapTermuxBridge();
+  }
+};
 
 function dismissMissingLibBanner() {
   sessionStorage.setItem('sf2_skip_lib_prompt', '1');
@@ -3403,31 +3470,24 @@ async function triggerOneClickTermuxInstall() {
   });
   const data = await res.json();
   if (data.via === 'helper') {
-    setStatus('Termux Helper ke zariye libraries install ho rahi hain...');
+    setStatus('Termux Helper ke zariye missing libraries install ho rahi hain...');
     pollTermuxInstallLogs();
   } else {
-    const cmd = data.install_cmd || 'pkg install -y ffmpeg';
-    if (window.AndroidTermux && typeof window.AndroidTermux.runCommand === 'function') {
-      const ok = window.AndroidTermux.runCommand(cmd);
-      if (logEl) {
-        logEl.textContent = ok
-          ? `Termux mein command bhej di gayi hai:\n$ ${cmd}\n\nInstall hone ke baad "Scan Now" dabayein.`
-          : `Termux RUN_COMMAND blocked hai (Termux mein ~/.termux/termux.properties mein allow-external-apps=true set karein).\nCommand clipboard par copy ho gaya hai:\n$ ${cmd}`;
-      }
-      setStatus(ok ? 'Termux mein 1-Click install command chala di gayi!' : 'Command copied! Termux kholkar paste karein.');
-    } else {
-      copyTextSafe(cmd);
-      if (logEl) logEl.textContent = `Termux mein ye command paste karein:\n$ ${cmd}`;
-      setStatus('Install command copied to clipboard!');
-    }
+    runAllInOneInTermux();
   }
 }
 
 function startTermuxHelperOneClick() {
   const cmd = (LAST_HYBRID_STATUS && LAST_HYBRID_STATUS.helper_start_cmd) || 'python /sdcard/SF2/.sf2_bundle_studio/sf2_termux_helper.py';
-  if (window.AndroidTermux && typeof window.AndroidTermux.runCommand === 'function') {
-    const ok = window.AndroidTermux.runCommand(cmd);
-    setStatus(ok ? 'Termux Helper start command bhej di gayi!' : 'Helper command clipboard par copy ho gaya — Termux mein paste karein.');
+  if (window.AndroidTermux && typeof window.AndroidTermux.autoStartHelper === 'function') {
+    const ok = window.AndroidTermux.autoStartHelper();
+    if (ok) {
+      setStatus('Termux Helper background mein start ho raha hai...');
+      setTimeout(() => refreshHybridLibsAndBackups(false), 2000);
+      setTimeout(() => refreshHybridLibsAndBackups(false), 4500);
+      return;
+    }
+    window.AndroidTermux.runCommand(cmd);
   } else {
     copyTextSafe(cmd);
     setStatus('Helper command copied! Termux mein paste karke chalayein.');
@@ -3435,32 +3495,37 @@ function startTermuxHelperOneClick() {
   setTimeout(() => refreshHybridLibsAndBackups(false), 3000);
 }
 
-
 function runAllInOneInTermux() {
   dismissMissingLibBanner();
   switchTab('libs', document.getElementById('tabBtn-libs'));
-  const cmd = (LAST_HYBRID_STATUS && LAST_HYBRID_STATUS.allinone_cmd)
-    || "python /sdcard/SF2/.sf2_bundle_studio/sf2_termux_helper.py";
   const logEl = document.getElementById('termuxInstallLog');
+  // If Helper is already connected and some libs are missing -> install straight inside the app!
   if (LAST_HYBRID_STATUS && LAST_HYBRID_STATUS.termux_connected && (LAST_HYBRID_STATUS.missing || []).length) {
     triggerOneClickTermuxInstall();
     return;
   }
+  const cmd = (LAST_HYBRID_STATUS && LAST_HYBRID_STATUS.allinone_cmd)
+    || "python /sdcard/SF2/.sf2_bundle_studio/sf2_termux_helper.py";
   if (window.AndroidTermux && typeof window.AndroidTermux.runCommand === 'function') {
-    const ok = window.AndroidTermux.runCommand(cmd);
+    const res = window.AndroidTermux.runCommand(cmd);
     if (logEl) {
       logEl.style.display = 'block';
-      logEl.textContent = ok
-        ? `Termux mein command seedha chala di gayi hai!\n$ ${cmd}\n\nFinish hote hi "Scan Now" dabayein.`
-        : `Termux ne direct launch block kiya hai — command copy ho gayi hai! Bas Termux kholkar paste karein (ek baar chalane par auto-enable ho jayega):\n$ ${cmd}`;
+      if (res === 'PERM_REQUESTED') {
+        logEl.textContent = 'Termux permission popup par "Allow" dabayein — uske baad command auto-run ho jayegi!';
+      } else if (res === 'OK') {
+        logEl.textContent = `Termux mein command seedha chala di gayi hai!\n$ ${cmd}\n\nThodi der mein auto-connect ho jayega...`;
+      } else {
+        logEl.textContent = `Ek baar Termux kholkar ye copied command paste karke Enter dabayein (uske baad har baar 100% auto chalega):\n$ ${cmd}`;
+      }
     }
-    setStatus(ok ? 'Termux mein 1-Click command run ho gayi!' : 'Command copied! Termux mein paste karke Enter dabayein.');
+    setStatus(res === 'OK' ? 'Termux mein command auto-run ho gayi!' : (res === 'PERM_REQUESTED' ? 'Termux permission Allow karein...' : 'Command copied! Ek baar Termux mein paste karein.'));
   } else {
     copyTextSafe(cmd);
     if (logEl) { logEl.style.display = 'block'; logEl.textContent = `Command copied! Termux mein paste karein:\n$ ${cmd}`; }
     setStatus('Command copied! Termux mein paste karke chalayein.');
   }
   setTimeout(() => refreshHybridLibsAndBackups(false), 4000);
+  setTimeout(() => refreshHybridLibsAndBackups(false), 9000);
 }
 
 function copyAllInOneCmd() {
@@ -3469,7 +3534,7 @@ function copyAllInOneCmd() {
   copyTextSafe(cmd);
   const logEl = document.getElementById('termuxInstallLog');
   if (logEl) { logEl.style.display = 'block'; logEl.textContent = `Copied! Termux mein paste karein:\n$ ${cmd}`; }
-  setStatus('One-Shot Termux command copied! Termux mein paste karke chalayein.');
+  setStatus('One-Shot Termux command copied! Termux mein paste karke Enter dabayein.');
 }
 
 function copyTermuxInstallCmd() {
@@ -3488,7 +3553,7 @@ function copyTextSafe(txt) {
 
 async function pollTermuxInstallLogs() {
   const logEl = document.getElementById('termuxInstallLog');
-  for (let i = 0; i < 120; i++) {
+  for (let i = 0; i < 160; i++) {
     await new Promise(r => setTimeout(r, 1200));
     try {
       const r = await fetch('/api/termux_install_status');
@@ -3498,8 +3563,8 @@ async function pollTermuxInstallLogs() {
         logEl.scrollTop = logEl.scrollHeight;
       }
       if (!d.running && d.done) {
-        setStatus('Termux library installation complete!');
-        refreshHybridLibsAndBackups(false);
+        setStatus('Saari missing Termux libraries install ho gayi hain!');
+        await refreshHybridLibsAndBackups(false);
         return;
       }
     } catch (e) { break; }
@@ -3555,7 +3620,7 @@ async function injectSelectedMdlXml() {
   setStatus(d.status || d.error || 'Done!');
 }
 
-setTimeout(() => refreshHybridLibsAndBackups(true), 700);
+setTimeout(() => autoBootstrapTermuxBridge(), 450);
 
 </script>
 <script>
@@ -3624,50 +3689,74 @@ def _list_backups():
 
 def _get_hybrid_status():
     tex_st = TEX_UNI.get_decoder_status() if TEX_UNI else {}
+    helper_path = os.path.join(BASE_DIR, ".sf2_bundle_studio", "sf2_termux_helper.py")
+    # Ensure helper file exists on /sdcard/SF2/.sf2_bundle_studio/ every time status is queried
+    if not os.path.isfile(helper_path):
+        try:
+            import _embedded_helper
+            os.makedirs(os.path.dirname(helper_path), exist_ok=True)
+            with open(helper_path, "wb") as hf:
+                hf.write(base64.b64decode(_embedded_helper.HELPER_B64))
+        except Exception:
+            pass
+
     apk_libs = [
         {"id": "UnityPy", "label": "UnityPy Engine", "ok": UnityPy is not None, "where": "Built-in APK", "desc": "AssetBundle Reader & Packer"},
         {"id": "pillow", "label": "Pillow (PNG/RGB)", "ok": Image is not None, "where": "Built-in APK", "desc": "RGB24/RGBA32/RGB565/PNG Engine"},
         {"id": "fonttools", "label": "fontTools", "ok": importlib.util.find_spec("fontTools") is not None, "where": "Built-in APK", "desc": "MAJA_LOVE Font Auto-Scaler"},
         {"id": "lz4", "label": "LZ4 Compressor", "ok": importlib.util.find_spec("lz4") is not None or "lz4" in sys.modules, "where": "Built-in APK", "desc": "SF2 Fast LZ4 Bundle Packing"},
         {"id": "tex_native", "label": "Native TexDec (C++)", "ok": bool(tex_st.get("native_sf2_texdec") or tex_st.get("native_t2d_so") or tex_st.get("python_texture2ddecoder")), "where": "Built-in APK", "desc": "ASTC / ETC1 / ETC2 / DXT / RGB565"},
-        {"id": "fsb5_audio", "label": "FSB5 Vorbis + SOUNDS_JUNE", "ok": True, "where": "Built-in APK", "desc": f"169 Vorbis Profiles + IMA-ADPCM + PCM16"},
+        {"id": "fsb5_audio", "label": "FSB5 Vorbis + SOUNDS_JUNE", "ok": True, "where": "Built-in APK", "desc": "169 Vorbis Profiles + IMA-ADPCM + PCM16"},
     ]
     termux_connected = False
     termux_items = [
-        {"id": "ffmpeg", "label": "FFmpeg", "installed": shutil.which("ffmpeg") is not None, "desc": "MP3 / M4A / FLAC Audio Decoder", "termux_pkg": "ffmpeg", "pip": None},
+        {"id": "ffmpeg", "label": "FFmpeg", "installed": shutil.which("ffmpeg") is not None, "desc": "MP3 / M4A / FLAC / AAC Audio Decoder", "termux_pkg": "ffmpeg", "pip": None},
         {"id": "texture2ddecoder", "label": "texture2ddecoder", "installed": bool(tex_st.get("python_texture2ddecoder")), "desc": "Extra Crunch / PVRTC / ASTC Fallback", "termux_pkg": None, "pip": "texture2ddecoder"},
         {"id": "astc_encoder", "label": "astc-encoder-py", "installed": importlib.util.find_spec("astc_encoder") is not None, "desc": "Fast ASTC 4x4 / 6x6 Encoder", "termux_pkg": None, "pip": "astc-encoder-py"},
-        {"id": "astcenc", "label": "astcenc CLI", "installed": bool(tex_st.get("astcenc_cli")), "desc": "ARM ASTC CLI Tool", "termux_pkg": "astc-encoder", "pip": None},
+        {"id": "lz4", "label": "lz4 (native)", "installed": importlib.util.find_spec("lz4") is not None, "desc": "Fast Native LZ4 Compression", "termux_pkg": None, "pip": "lz4"},
     ]
     try:
-        with urllib.request.urlopen("http://127.0.0.1:8090/bridge/status", timeout=1.2) as r:
+        with urllib.request.urlopen("http://127.0.0.1:8090/bridge/status", timeout=1.0) as r:
             if r.status == 200:
                 bdata = json.loads(r.read().decode("utf-8"))
                 termux_connected = True
                 termux_items = bdata.get("items", termux_items)
     except Exception:
         pass
+
     missing = [it["id"] for it in termux_items if not it.get("installed")]
-    cmd_parts = []
-    t_pkgs = [it["termux_pkg"] for it in termux_items if not it.get("installed") and it.get("termux_pkg")]
-    p_pkgs = [it["pip"] for it in termux_items if not it.get("installed") and it.get("pip")]
-    if t_pkgs:
-        cmd_parts.append("pkg install -y " + " ".join(t_pkgs))
-    if p_pkgs:
-        cmd_parts.append("pip install --prefer-binary " + " ".join(p_pkgs))
-    install_cmd = " && ".join(cmd_parts) if cmd_parts else "echo 'All libraries installed!'"
-    helper_cmd = "python /sdcard/SF2/.sf2_bundle_studio/sf2_termux_helper.py"
-    setup_cmd = (
+    # Resilient per-package check-then-install steps (using ';' so one optional failure NEVER blocks ffmpeg or helper!)
+    install_steps = []
+    for it in termux_items:
+        if it.get("installed"):
+            continue
+        if it["id"] == "ffmpeg":
+            install_steps.append("command -v ffmpeg >/dev/null || pkg install -y ffmpeg")
+        elif it.get("pip"):
+            mod = "astc_encoder" if it["id"] == "astc_encoder" else it["id"]
+            install_steps.append(f'python -c "import {mod}" 2>/dev/null || pip install --prefer-binary {it["pip"]}')
+
+    install_cmd = "; ".join(install_steps) if install_steps else "echo 'All libraries installed!'"
+    helper_cmd = f"python {helper_path}"
+    props_cmd = (
         "mkdir -p ~/.termux && "
-        "(grep -q 'allow-external-apps=true' ~/.termux/termux.properties 2>/dev/null || echo 'allow-external-apps=true' >> ~/.termux/termux.properties) && "
-        + (install_cmd + " && " if missing else "")
-        + helper_cmd
+        "(grep -q '^allow-external-apps *= *true' ~/.termux/termux.properties 2>/dev/null "
+        "|| echo 'allow-external-apps=true' >> ~/.termux/termux.properties) && "
+        "termux-reload-settings 2>/dev/null || true"
     )
+    all_parts = [props_cmd]
+    if install_steps:
+        all_parts.extend(install_steps)
+    all_parts.append(helper_cmd)
+    setup_cmd = "; ".join(all_parts)
+
     return {
         "apk_libs": apk_libs,
         "termux_connected": termux_connected,
         "termux_items": termux_items,
         "missing": missing,
+        "helper_synced": os.path.isfile(helper_path),
+        "helper_path": helper_path,
         "install_cmd": install_cmd,
         "helper_start_cmd": helper_cmd,
         "allinone_cmd": setup_cmd,

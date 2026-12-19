@@ -52,6 +52,9 @@ import java.net.URL;
 public class MainActivity extends Activity {
     private static final int REQ_FILE_CHOOSER = 1001;
     private static final int REQ_STORAGE_PERM = 1002;
+    private static final int REQ_TERMUX_PERM = 1003;
+    private static final String PERM_TERMUX = "com.termux.permission.RUN_COMMAND";
+    private String pendingTermuxCmd = null;
 
     private WebView webView;
     private LinearLayout splashView;
@@ -109,7 +112,7 @@ public class MainActivity extends Activity {
         splashView.addView(title);
 
         TextView badge = new TextView(this);
-        badge.setText("v4.1  •  Universal TexDec • FSB5 Vorbis & SOUNDS_JUNE");
+        badge.setText("v4.2  •  Universal TexDec • FSB5 Vorbis & SOUNDS_JUNE");
         badge.setTextColor(Color.parseColor("#38bdf8"));
         badge.setTextSize(12.5f);
         badge.setGravity(Gravity.CENTER);
@@ -398,7 +401,60 @@ public class MainActivity extends Activity {
     }
 
 
+    private boolean isTermuxInstalled() {
+        try {
+            getPackageManager().getPackageInfo("com.termux", 0);
+            return true;
+        } catch (Throwable e) {
+            return false;
+        }
+    }
+
+    private boolean hasTermuxPermission() {
+        if (!isTermuxInstalled()) return false;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            return checkSelfPermission(PERM_TERMUX) == PackageManager.PERMISSION_GRANTED;
+        }
+        return true;
+    }
+
+    private boolean launchTermuxCommand(String shellCmd, boolean background) {
+        try {
+            Intent intent = new Intent();
+            intent.setClassName("com.termux", "com.termux.app.RunCommandService");
+            intent.setAction("com.termux.RUN_COMMAND");
+            intent.putExtra("com.termux.RUN_COMMAND_PATH", "/data/data/com.termux/files/usr/bin/bash");
+            if (background) {
+                intent.putExtra("com.termux.RUN_COMMAND_ARGUMENTS", new String[]{"-lc", shellCmd});
+                intent.putExtra("com.termux.RUN_COMMAND_BACKGROUND", true);
+            } else {
+                intent.putExtra("com.termux.RUN_COMMAND_ARGUMENTS", new String[]{"-lc", shellCmd + "; echo ''; echo '--- Done! You can switch back to SF2 Bundle Studio ---'; read"});
+                intent.putExtra("com.termux.RUN_COMMAND_BACKGROUND", false);
+                intent.putExtra("com.termux.RUN_COMMAND_SESSION_ACTION", "0");
+            }
+            intent.putExtra("com.termux.RUN_COMMAND_WORKDIR", "/data/data/com.termux/files/home");
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(intent);
+            } else {
+                startService(intent);
+            }
+            return true;
+        } catch (Throwable e) {
+            return false;
+        }
+    }
+
     private class TermuxBridge {
+        @JavascriptInterface
+        public boolean isTermuxInstalledJs() {
+            return isTermuxInstalled();
+        }
+
+        @JavascriptInterface
+        public boolean hasPermission() {
+            return hasTermuxPermission();
+        }
+
         @JavascriptInterface
         public void copyText(String txt) {
             uiHandler.post(() -> {
@@ -413,25 +469,59 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
-        public boolean runCommand(String shellCmd) {
-            try {
-                Intent intent = new Intent();
-                intent.setClassName("com.termux", "com.termux.app.RunCommandService");
-                intent.setAction("com.termux.RUN_COMMAND");
-                intent.putExtra("com.termux.RUN_COMMAND_PATH", "/data/data/com.termux/files/usr/bin/bash");
-                intent.putExtra("com.termux.RUN_COMMAND_ARGUMENTS", new String[]{"-lc", shellCmd + "; echo ''; echo '--- Done! Press Enter to close ---'; read"});
-                intent.putExtra("com.termux.RUN_COMMAND_WORKDIR", "/data/data/com.termux/files/home");
-                intent.putExtra("com.termux.RUN_COMMAND_BACKGROUND", false);
-                intent.putExtra("com.termux.RUN_COMMAND_SESSION_ACTION", "0");
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    startForegroundService(intent);
-                } else {
-                    startService(intent);
-                }
-                return true;
-            } catch (Throwable e) {
+        public boolean autoStartHelper() {
+            if (!hasTermuxPermission()) return false;
+            String cmd = "nohup python /sdcard/SF2/.sf2_bundle_studio/sf2_termux_helper.py >/dev/null 2>&1 &";
+            return launchTermuxCommand(cmd, true);
+        }
+
+        @JavascriptInterface
+        public String runCommand(String shellCmd) {
+            if (!isTermuxInstalled()) {
                 copyText(shellCmd);
-                return false;
+                return "NO_TERMUX";
+            }
+            if (!hasTermuxPermission()) {
+                pendingTermuxCmd = shellCmd;
+                uiHandler.post(() -> {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                        requestPermissions(new String[]{PERM_TERMUX}, REQ_TERMUX_PERM);
+                    }
+                });
+                return "PERM_REQUESTED";
+            }
+            boolean ok = launchTermuxCommand(shellCmd, false);
+            if (!ok) {
+                copyText(shellCmd);
+                return "BLOCKED";
+            }
+            return "OK";
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_TERMUX_PERM) {
+            boolean granted = grantResults != null && grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+            if (granted) {
+                if (pendingTermuxCmd != null) {
+                    String cmd = pendingTermuxCmd;
+                    pendingTermuxCmd = null;
+                    if (!launchTermuxCommand(cmd, false)) {
+                        new TermuxBridge().copyText(cmd);
+                    }
+                }
+                uiHandler.post(() -> {
+                    if (webView != null) {
+                        webView.evaluateJavascript("window.onTermuxPermResult && window.onTermuxPermResult(true);", null);
+                    }
+                });
+            } else {
+                if (pendingTermuxCmd != null) {
+                    new TermuxBridge().copyText(pendingTermuxCmd);
+                    pendingTermuxCmd = null;
+                }
             }
         }
     }
@@ -479,6 +569,13 @@ public class MainActivity extends Activity {
                 if (Python.isStarted()) {
                     Python.getInstance().getModule("android_entry").callAttr("stop_server");
                 }
+                try {
+                    HttpURLConnection c = (HttpURLConnection) new URL("http://127.0.0.1:8090/bridge/shutdown").openConnection();
+                    c.setConnectTimeout(400);
+                    c.setReadTimeout(400);
+                    c.getResponseCode();
+                    c.disconnect();
+                } catch (Throwable ignored) {}
             } catch (Throwable ignored) {}
         }).start();
     }

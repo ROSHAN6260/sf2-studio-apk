@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """
-SF2 Termux Hybrid Helper Bridge v4.0 (http://127.0.0.1:8090)
-Provides optional native tools (ffmpeg, astcenc, texture2ddecoder, astc-encoder-py)
-and 1-click library auto-installation for SF2 Bundle Studio Pro APK!
+SF2 Termux Hybrid Helper Bridge v4.2 (http://127.0.0.1:8090)
+Auto-launched by SF2 Bundle Studio Pro APK!
+- Checks real valid Termux libraries (ffmpeg, texture2ddecoder, astc-encoder-py, lz4)
+- Prevents duplicate instances cleanly
+- Handles 1-click auto-install & audio/texture bridge requests
 """
 import base64
 import http.server
@@ -18,15 +20,16 @@ import sys
 import tempfile
 import threading
 import urllib.parse
+import urllib.request
 from collections import deque
 
 PORT = 8090
+SERVER_REF = {"httpd": None}
 
 BRIDGE_SPECS = [
     {"id": "ffmpeg", "label": "FFmpeg", "kind": "binary", "check": "ffmpeg", "termux_pkg": "ffmpeg", "pip": None, "desc": "MP3 / M4A / FLAC / AAC Audio Decoder"},
     {"id": "texture2ddecoder", "label": "texture2ddecoder", "kind": "module", "check": "texture2ddecoder", "termux_pkg": None, "pip": "texture2ddecoder", "desc": "Extra ASTC / Crunch / PVRTC Decoder"},
     {"id": "astc_encoder", "label": "astc-encoder-py", "kind": "module", "check": "astc_encoder", "termux_pkg": None, "pip": "astc-encoder-py", "desc": "Fast ASTC 4x4 / 6x6 Texture Encoder"},
-    {"id": "astcenc", "label": "astcenc CLI", "kind": "binary", "check": "astcenc", "termux_pkg": "astc-encoder", "pip": None, "desc": "ARM ASTC CLI Encoder/Decoder"},
     {"id": "lz4", "label": "lz4 (native)", "kind": "module", "check": "lz4", "termux_pkg": None, "pip": "lz4", "desc": "Fast Native LZ4 Compression"},
 ]
 
@@ -36,7 +39,7 @@ ASTC_FORMATS = {
 }
 
 INSTALL_LOCK = threading.Lock()
-INSTALL_STATE = {"running": False, "done": True, "current": "", "logs": deque(maxlen=160), "error": ""}
+INSTALL_STATE = {"running": False, "done": True, "current": "", "logs": deque(maxlen=200), "error": ""}
 
 
 def _check_spec(sp):
@@ -58,7 +61,7 @@ def get_bridge_status():
         if not ok:
             missing.append(sp["id"])
     return {
-        "ok": True, "bridge_version": "4.0", "port": PORT,
+        "ok": True, "bridge_version": "4.2", "port": PORT,
         "items": items, "missing": missing,
         "installing": INSTALL_STATE["running"],
     }
@@ -144,7 +147,7 @@ class BridgeHandler(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         p = urllib.parse.urlparse(self.path).path
-        if p in ("/", "/bridge/status"):
+        if p in ("/", "/bridge/status", "/bridge/ping"):
             return self.send_json(get_bridge_status())
         if p == "/bridge/install_status":
             with INSTALL_LOCK:
@@ -155,6 +158,13 @@ class BridgeHandler(http.server.BaseHTTPRequestHandler):
                     "error": INSTALL_STATE["error"],
                     "logs": list(INSTALL_STATE["logs"]),
                 })
+        if p == "/bridge/shutdown":
+            self.send_json({"ok": True, "closing": True})
+            threading.Thread(
+                target=lambda: SERVER_REF["httpd"] and SERVER_REF["httpd"].shutdown(),
+                daemon=True,
+            ).start()
+            return
         return self.send_json({"error": "Not found"}, 404)
 
     def do_POST(self):
@@ -231,16 +241,6 @@ class BridgeHandler(http.server.BaseHTTPRequestHandler):
                         img = Image.frombytes("RGBA", (w, h), dec, "raw", "BGRA").transpose(Image.FLIP_TOP_BOTTOM)
                 except Exception:
                     pass
-                if img is None and fmt in ASTC_FORMATS and shutil.which("astcenc"):
-                    bx, by = ASTC_FORMATS[fmt]
-                    blocks_x = (w + bx - 1) // bx
-                    blocks_y = (h + by - 1) // by
-                    hdr = struct.pack("<IBBB3s3s3s", 0x5CA1AB13, bx, by, 1, w.to_bytes(3, "little"), h.to_bytes(3, "little"), (1).to_bytes(3, "little"))
-                    with tempfile.TemporaryDirectory() as td:
-                        ip, op = os.path.join(td, "in.astc"), os.path.join(td, "out.tga")
-                        open(ip, "wb").write(hdr + raw[: blocks_x * blocks_y * 16])
-                        subprocess.run([shutil.which("astcenc"), "-ds", ip, op, "-silent"], check=True)
-                        img = Image.open(op).convert("RGBA").transpose(Image.FLIP_TOP_BOTTOM)
                 if img is None:
                     return self.send_json({"error": f"Format {fmt} not decoded in Termux"}, 422)
                 buf = io.BytesIO()
@@ -259,12 +259,24 @@ class BridgeHandler(http.server.BaseHTTPRequestHandler):
         return self.send_json({"error": "Not found"}, 404)
 
 
+def _already_running():
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{PORT}/bridge/ping", timeout=0.8) as r:
+            return r.status == 200
+    except Exception:
+        return False
+
+
 if __name__ == "__main__":
+    if _already_running():
+        print(f"[OK] SF2 Termux Helper pehle se http://127.0.0.1:{PORT} par chal raha hai!", flush=True)
+        sys.exit(0)
     httpd = ReusableServer(("127.0.0.1", PORT), BridgeHandler)
+    SERVER_REF["httpd"] = httpd
     print(f"\n======================================================")
-    print(f"  SF2 Termux Hybrid Helper Bridge v4.0")
+    print(f"  SF2 Termux Hybrid Helper Bridge v4.2")
     print(f"  Listening on http://127.0.0.1:{PORT}")
-    print(f"  Ab SF2 Bundle Studio Pro APK kholein — auto-connect!")
+    print(f"  Ab SF2 Bundle Studio Pro APK auto-connect karega!")
     print(f"======================================================\n", flush=True)
     try:
         httpd.serve_forever()
