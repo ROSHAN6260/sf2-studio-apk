@@ -1395,21 +1395,15 @@ def apply_texture_smart(tex_obj, img, tex_fmt="RGBA32", new_name=None, stream_bu
             if target_id in (48, 50, 51):
                 bx = {48: 4, 50: 6, 51: 8}[target_id]
                 try:
+                    import astc_encoder
                     flipped = rgba_img.transpose(Image.FLIP_TOP_BOTTOM).tobytes()
-                    epayload = json.dumps({
-                        "w": w, "h": h, "bx": bx, "by": bx,
-                        "rgba_b64": base64.b64encode(flipped).decode("ascii"),
-                    }).encode("utf-8")
-                    ereq = urllib.request.Request(
-                        "http://127.0.0.1:8090/bridge/encode_tex",
-                        data=epayload, headers={"Content-Type": "application/json"}, method="POST",
-                    )
-                    with urllib.request.urlopen(ereq, timeout=45) as eresp:
-                        if eresp.status == 200:
-                            enc_b = eresp.read()
-                            if enc_b:
-                                raw_bytes = enc_b
-                                final_fmt = target_id
+                    cfg = astc_encoder.ASTCConfig(astc_encoder.ASTCProfile.LDR_SRGB, bx, bx, 1, 60.0)
+                    ctx = astc_encoder.ASTCContext(cfg)
+                    aimg = astc_encoder.ASTCImage(astc_encoder.ASTCType.U8, w, h, 1, flipped)
+                    enc_b = ctx.compress(aimg, astc_encoder.ASTCSwizzle.from_str("RGBA"))
+                    if enc_b:
+                        raw_bytes = bytes(enc_b)
+                        final_fmt = target_id
                 except Exception:
                     pass
             if raw_bytes is None:
@@ -2273,7 +2267,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
   <div class="brand">
     <div class="logo-dot" style="background:linear-gradient(135deg,#0284c7,#06b6d4); box-shadow:0 4px 14px rgba(6,182,212,0.35);">UAB</div>
     <div>
-      <h1>SF2 Bundle Studio <span style="color:#38bdf8; font-size:12px;">v4.3 Pro</span></h1>
+      <h1>SF2 Bundle Studio <span style="color:#38bdf8; font-size:12px;">v5.0 Pro</span></h1>
       <div style="font-size:10.5px; color:#94a3b8; margin-top:1px;">by <strong style="color:#38bdf8;">Roshan X</strong> <span style="opacity:0.75;">• Universal TexDec • FSB5 Vorbis &amp; SOUNDS_JUNE</span></div>
     </div>
     <button class="badge" id="libStatusPill" style="cursor:pointer;" onclick="switchTab('libs', document.getElementById('tabBtn-libs'))">Libs: Checking...</button>
@@ -2298,12 +2292,11 @@ HTML_PAGE = r"""<!DOCTYPE html>
   <button class="btn blue" onclick="loadFromPath()">Load Path</button>
   <button class="btn sec" onclick="refreshBundleList()" title="Refresh folder list">&#8635;</button>
 </div>
-<div id="status">Ready v4.3 Pro — Universal Texture Decoder (RGB/RGBA/RGB565/ETC1/ETC2/ASTC/DXT) + FSB5 Vorbis &amp; SOUNDS_JUNE Audio!</div>
+<div id="status">Ready v5.0 Pro — Universal Texture Decoder (RGB/RGBA/RGB565/ETC1/ETC2/ASTC/DXT) + FSB5 Vorbis &amp; SOUNDS_JUNE Audio!</div>
 <div id="missingLibBanner" style="display:none; padding:8px 14px; background:#1e1b11; border-bottom:1px solid #f59e0b; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; font-size:12px;">
   <span id="missingLibText" style="color:#fde68a;">Termux mein optional libraries/helper check kar sakte hain.</span>
   <div style="display:flex; gap:6px; flex-wrap:wrap;">
-    <button class="btn warn" onclick="runAllInOneInTermux()">&#9654; Run in Termux (1-Click)</button>
-    <button class="btn blue" onclick="copyAllInOneCmd()">&#128203; Copy Command</button>
+    <button class="btn warn" onclick="triggerOneClickTermuxInstall()">&#9889; Auto-Install Missing (1-Click)</button>
     <button class="btn sec" onclick="dismissMissingLibBanner()">Skip</button>
   </div>
 </div>
@@ -2556,7 +2549,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
   <div class="box">
     <div class="sec-card" style="border-color:#0ea5e9;">
       <h4 class="sec-title">
-        <span style="color:#38bdf8;">1. Built-in APK Engine (No Termux Needed)</span>
+        <span style="color:#38bdf8;">1. Core Native Termux Engine (Direct ARM64 — Zero Overhead)</span>
         <button class="btn sec" style="padding:4px 8px; font-size:11px;" onclick="refreshHybridLibsAndBackups()">&#8635; Scan Now</button>
       </h4>
       <div id="apkLibsGrid" style="display:grid; grid-template-columns:repeat(auto-fill,minmax(220px,1fr)); gap:8px;"></div>
@@ -2564,22 +2557,21 @@ HTML_PAGE = r"""<!DOCTYPE html>
 
     <div class="sec-card" style="border-color:#f59e0b;">
       <h4 class="sec-title">
-        <span style="color:#fbbf24;">2. Termux Hybrid Bridge (Optional Extra Libraries)</span>
+        <span style="color:#fbbf24;">2. Pro Media & Texture Decoders (Native ARM64 C/C++)</span>
         <span id="termuxBridgeBadge" class="badge">Checking...</span>
       </h4>
       <p style="font-size:11.5px; color:#94a3b8; margin:0 0 8px 0;">
-        95% kaam (Bundles, RGB/RGBA/RGB565/ETC/ASTC Textures, Fonts, .ogg/.wav FSB5 &amp; SOUNDS_JUNE) seedha APK ke andar chalta hai. Sirf MP3/M4A FFmpeg decode ya extra ASTC encoding ke liye Termux Bridge use hota hai.
+        Ye app seedha aapke Termux ke asli Native ARM64 Python engine par auto-run hota hai — maximum speed, zero RecursionError, full ASTC/ETC/RGB/PVRTC decoding &amp; instant audio packing!
       </p>
       <div id="termuxLibsGrid" style="display:grid; grid-template-columns:repeat(auto-fill,minmax(220px,1fr)); gap:8px; margin-bottom:10px;"></div>
       <div style="background:#070b13; border:1px solid #1e293b; border-radius:7px; padding:8px; margin-bottom:8px;">
-        <div style="font-size:11px; color:#38bdf8; font-weight:700; margin-bottom:4px;">One-Shot Termux Command (Auto-Check + Install Missing + Start Helper):</div>
+        <div style="font-size:11px; color:#38bdf8; font-weight:700; margin-bottom:4px;">Auto-Installer Command (Sirf missing library hone par 1-Click Install chalega):</div>
         <code id="termuxCmdPreview" style="display:block; font-size:11px; color:#e2e8f0; word-break:break-all; user-select:all; line-height:1.45;">Loading command...</code>
       </div>
       <div class="row" style="margin-bottom:6px;">
-        <button class="btn warn" id="btnTermuxInstallAll" onclick="runAllInOneInTermux()">&#9654; Run in Termux (1-Click)</button>
+        <button class="btn warn" id="btnTermuxInstallAll" onclick="triggerOneClickTermuxInstall()">&#9889; Auto-Install Missing Libraries (1-Click)</button>
         <button class="btn blue" onclick="copyAllInOneCmd()">&#128203; Copy Command</button>
-        <button class="btn sec" onclick="triggerOneClickTermuxInstall()">Install Missing Only</button>
-        <button class="btn sec" onclick="startTermuxHelperOneClick()">Start Helper Only</button>
+        <button class="btn sec" onclick="refreshHybridLibsAndBackups(false)">&#8635; Re-Check All</button>
       </div>
       <pre id="termuxInstallLog" style="display:none; background:#070b13; color:#34d399; border:1px solid #1e293b; border-radius:7px; padding:8px; font-size:11px; max-height:160px; overflow-y:auto; white-space:pre-wrap; margin:6px 0 0 0;"></pre>
     </div>
@@ -2598,7 +2590,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
 </div>
 
 <footer style="text-align:center; padding:10px 14px; font-size:11px; color:#64748b; border-top:1px solid #1e293b; margin-top:auto;">
-  SF2 Asset Bundle Studio Pro v4.3 • Created by <strong style="color:#38bdf8;">Roshan X</strong> <span style="opacity:0.75;">| Universal TexDec + FSB5 Vorbis &amp; SOUNDS_JUNE + Hybrid Termux Bridge</span>
+  SF2 Asset Bundle Studio Pro v5.0 • Created by <strong style="color:#38bdf8;">Roshan X</strong> <span style="opacity:0.75;">| Universal TexDec + FSB5 Vorbis &amp; SOUNDS_JUNE + Hybrid Termux Bridge</span>
 </footer>
 
 <script>
@@ -3432,7 +3424,7 @@ async function refreshHybridLibsAndBackups(showBannerIfNeeded = false) {
         pill.style.color = '#38bdf8';
         setTimeout(() => refreshHybridLibsAndBackups(false), 2500);
       } else if (st.termux_connected && missCount === 0) {
-        pill.textContent = 'All Ready • Auto Connected';
+        pill.textContent = 'All Ready • Native Termux';
         pill.style.borderColor = 'rgba(16,185,129,0.75)';
         pill.style.color = '#34d399';
       } else if (st.termux_connected) {
@@ -3461,7 +3453,7 @@ async function refreshHybridLibsAndBackups(showBannerIfNeeded = false) {
     const tBadge = document.getElementById('termuxBridgeBadge');
     if (tBadge) {
       tBadge.textContent = st.termux_connected
-        ? (missCount === 0 ? 'Auto-Connected • All Ready' : `Auto-Connected • ${missCount} Missing`)
+        ? (missCount === 0 ? 'Native Engine • All Ready' : `Auto-Connected • ${missCount} Missing`)
         : 'Termux Helper: Standby';
       tBadge.style.color = st.termux_connected ? (missCount === 0 ? '#34d399' : '#fbbf24') : '#94a3b8';
     }
@@ -3800,85 +3792,132 @@ def _list_backups():
     return out
 
 
-def _get_hybrid_status():
-    tex_st = TEX_UNI.get_decoder_status() if TEX_UNI else {}
-    helper_path = os.path.join(BASE_DIR, ".sf2_bundle_studio", "sf2_termux_helper.py")
-    # Ensure helper file exists on /sdcard/SF2/.sf2_bundle_studio/ every time status is queried
-    if not os.path.isfile(helper_path):
-        try:
-            import _embedded_helper
-            os.makedirs(os.path.dirname(helper_path), exist_ok=True)
-            with open(helper_path, "wb") as hf:
-                hf.write(base64.b64decode(_embedded_helper.HELPER_B64))
-        except Exception:
-            pass
+NATIVE_LIB_SPECS = [
+    {"id": "UnityPy", "label": "UnityPy (Native)", "kind": "module", "check": "UnityPy", "termux_pkg": None, "pip": "UnityPy", "group": "core", "desc": "AssetBundle Reader, Creator & LZ4 Packer"},
+    {"id": "pillow", "label": "Pillow (PNG/RGB)", "kind": "module", "check": "PIL", "termux_pkg": "python-pillow", "pip": "pillow", "group": "core", "desc": "RGB24 / RGBA32 / RGB565 / PNG Engine"},
+    {"id": "fonttools", "label": "fontTools", "kind": "module", "check": "fontTools", "termux_pkg": None, "pip": "fonttools", "group": "core", "desc": "MAJA_LOVE Font Auto-Scaler"},
+    {"id": "lz4", "label": "lz4 (Native C)", "kind": "module", "check": "lz4", "termux_pkg": None, "pip": "lz4", "group": "core", "desc": "High-Speed Native LZ4 Bundle Compression"},
+    {"id": "ffmpeg", "label": "FFmpeg", "kind": "binary", "check": "ffmpeg", "termux_pkg": "ffmpeg", "pip": None, "group": "pro", "desc": "MP3 / M4A / FLAC / AAC / WAV Audio Decoder"},
+    {"id": "texture2ddecoder", "label": "texture2ddecoder", "kind": "module", "check": "texture2ddecoder", "termux_pkg": None, "pip": "texture2ddecoder", "group": "pro", "desc": "ASTC / ETC1 / ETC2 / BC1-7 / PVRTC / Crunch"},
+    {"id": "astc_encoder", "label": "astc-encoder-py", "kind": "module", "check": "astc_encoder", "termux_pkg": None, "pip": "astc-encoder-py", "group": "pro", "desc": "Fast Native ASTC 4x4 / 6x6 / 8x8 Encoder"},
+]
 
-    apk_libs = [
-        {"id": "UnityPy", "label": "UnityPy Engine", "ok": UnityPy is not None, "where": "Built-in APK", "desc": "AssetBundle Reader & Packer"},
-        {"id": "pillow", "label": "Pillow (PNG/RGB)", "ok": Image is not None, "where": "Built-in APK", "desc": "RGB24/RGBA32/RGB565/PNG Engine"},
-        {"id": "fonttools", "label": "fontTools", "ok": importlib.util.find_spec("fontTools") is not None, "where": "Built-in APK", "desc": "MAJA_LOVE Font Auto-Scaler"},
-        {"id": "lz4", "label": "LZ4 Compressor", "ok": importlib.util.find_spec("lz4") is not None or "lz4" in sys.modules, "where": "Built-in APK", "desc": "SF2 Fast LZ4 Bundle Packing"},
-        {"id": "tex_native", "label": "Native TexDec (C++)", "ok": bool(tex_st.get("native_sf2_texdec") or tex_st.get("native_t2d_so") or tex_st.get("python_texture2ddecoder")), "where": "Built-in APK", "desc": "ASTC / ETC1 / ETC2 / DXT / RGB565"},
-        {"id": "fsb5_audio", "label": "FSB5 Vorbis + SOUNDS_JUNE", "ok": True, "where": "Built-in APK", "desc": "169 Vorbis Profiles + IMA-ADPCM + PCM16"},
-    ]
-    termux_connected = False
-    termux_installing = False
-    termux_current = ""
-    termux_items = [
-        {"id": "ffmpeg", "label": "FFmpeg", "installed": shutil.which("ffmpeg") is not None, "desc": "MP3 / M4A / FLAC / AAC Audio Decoder", "termux_pkg": "ffmpeg", "pip": None},
-        {"id": "texture2ddecoder", "label": "texture2ddecoder", "installed": bool(tex_st.get("python_texture2ddecoder")), "desc": "Extra Crunch / PVRTC / ASTC Fallback", "termux_pkg": None, "pip": "texture2ddecoder"},
-        {"id": "astc_encoder", "label": "astc-encoder-py", "installed": importlib.util.find_spec("astc_encoder") is not None, "desc": "Fast ASTC 4x4 / 6x6 Encoder", "termux_pkg": None, "pip": "astc-encoder-py"},
-        {"id": "lz4", "label": "lz4 (native)", "installed": importlib.util.find_spec("lz4") is not None, "desc": "Fast Native LZ4 Compression", "termux_pkg": None, "pip": "lz4"},
-    ]
+NATIVE_INST_LOCK = threading.Lock()
+NATIVE_INST_STATE = {"running": False, "done": True, "current": "", "logs": [], "error": ""}
+
+
+def _check_native_spec(sp):
+    importlib.invalidate_caches()
+    if sp["kind"] == "binary":
+        return shutil.which(sp["check"]) is not None
     try:
-        with urllib.request.urlopen("http://127.0.0.1:8090/bridge/status", timeout=1.0) as r:
-            if r.status == 200:
-                bdata = json.loads(r.read().decode("utf-8"))
-                termux_connected = True
-                termux_items = bdata.get("items", termux_items)
-                termux_installing = bool(bdata.get("installing"))
-                termux_current = bdata.get("current_install", "")
+        spec = importlib.util.find_spec(sp["check"])
+        return spec is not None
+    except ValueError:
+        return False
     except Exception:
-        pass
+        return False
 
-    missing = [it["id"] for it in termux_items if not it.get("installed")]
-    # Resilient per-package check-then-install steps (using ';' so one optional failure NEVER blocks ffmpeg or helper!)
+
+def _native_inst_log(msg):
+    txt = str(msg).rstrip("\r\n")
+    if not txt:
+        return
+    print(txt, flush=True)
+    with NATIVE_INST_LOCK:
+        NATIVE_INST_STATE["logs"].append(txt)
+        if len(NATIVE_INST_STATE["logs"]) > 240:
+            NATIVE_INST_STATE["logs"] = NATIVE_INST_STATE["logs"][-240:]
+
+
+def _native_install_worker(pkg_ids=None):
+    with NATIVE_INST_LOCK:
+        if NATIVE_INST_STATE["running"]:
+            return
+        NATIVE_INST_STATE["running"] = True
+        NATIVE_INST_STATE["done"] = False
+        NATIVE_INST_STATE["error"] = ""
+        NATIVE_INST_STATE["logs"] = []
+    try:
+        wanted = [sp for sp in NATIVE_LIB_SPECS if (not pkg_ids or sp["id"] in pkg_ids)]
+        for sp in wanted:
+            if _check_native_spec(sp):
+                _native_inst_log(f"[OK] {sp['label']} pehle se installed hai.")
+                continue
+            with NATIVE_INST_LOCK:
+                NATIVE_INST_STATE["current"] = sp["label"]
+            cmds = []
+            if sp["termux_pkg"] and shutil.which("pkg"):
+                cmds.append(["pkg", "install", "-y", sp["termux_pkg"]])
+            if sp["pip"]:
+                cmds.append([sys.executable, "-m", "pip", "install", "--prefer-binary", sp["pip"]])
+            for cmd in cmds:
+                _native_inst_log(f"$ {' '.join(cmd)}")
+                proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+                for line in proc.stdout:
+                    _native_inst_log(line)
+                proc.wait()
+                if proc.returncode == 0 and _check_native_spec(sp):
+                    _native_inst_log(f"[INSTALLED] {sp['label']}")
+                    break
+                else:
+                    _native_inst_log(f"[WARN] Step finished with exit code {proc.returncode} for {sp['label']}")
+        reload_runtime_modules()
+        _native_inst_log("[DONE] Runtime modules reloaded!")
+    except Exception as e:
+        with NATIVE_INST_LOCK:
+            NATIVE_INST_STATE["error"] = str(e)
+        _native_inst_log(f"[ERROR] {e}")
+    finally:
+        with NATIVE_INST_LOCK:
+            NATIVE_INST_STATE["running"] = False
+            NATIVE_INST_STATE["done"] = True
+            NATIVE_INST_STATE["current"] = ""
+
+
+def _get_hybrid_status():
+    core_libs = []
+    pro_libs = []
+    missing = []
     install_steps = []
-    for it in termux_items:
-        if it.get("installed"):
-            continue
-        if it["id"] == "ffmpeg":
-            install_steps.append("command -v ffmpeg >/dev/null || pkg install -y ffmpeg")
-        elif it.get("pip"):
-            mod = "astc_encoder" if it["id"] == "astc_encoder" else it["id"]
-            install_steps.append(f'python -c "import {mod}" 2>/dev/null || pip install --prefer-binary {it["pip"]}')
 
-    install_cmd = "; ".join(install_steps) if install_steps else "echo 'All libraries installed!'"
-    helper_cmd = f"python {helper_path}"
-    props_cmd = (
-        "mkdir -p ~/.termux && "
-        "(grep -q '^allow-external-apps *= *true' ~/.termux/termux.properties 2>/dev/null "
-        "|| echo 'allow-external-apps=true' >> ~/.termux/termux.properties) && "
-        "termux-reload-settings 2>/dev/null || true"
-    )
-    all_parts = [props_cmd]
-    if install_steps:
-        all_parts.extend(install_steps)
-    all_parts.append(helper_cmd)
-    setup_cmd = "; ".join(all_parts)
+    for sp in NATIVE_LIB_SPECS:
+        ok = _check_native_spec(sp)
+        item = {
+            "id": sp["id"], "label": sp["label"], "ok": ok, "installed": ok,
+            "desc": sp["desc"], "termux_pkg": sp["termux_pkg"], "pip": sp["pip"],
+        }
+        if sp["group"] == "core":
+            core_libs.append(item)
+        else:
+            pro_libs.append(item)
+        if not ok:
+            missing.append(sp["id"])
+            if sp["termux_pkg"] and not sp["pip"]:
+                install_steps.append(f"pkg install -y {sp['termux_pkg']}")
+            elif sp["pip"]:
+                install_steps.append(f"pip install --prefer-binary {sp['pip']}")
+
+    core_libs.append({
+        "id": "fsb5_audio", "label": "FSB5 Vorbis + SOUNDS_JUNE", "ok": True, "installed": True,
+        "desc": "169 Vorbis Profiles + IMA-ADPCM + PCM16 + Universal WAV",
+    })
+
+    install_cmd = "; ".join(install_steps) if install_steps else "echo 'All native Termux libraries are installed!'"
+    with NATIVE_INST_LOCK:
+        is_inst = NATIVE_INST_STATE["running"]
+        cur_inst = NATIVE_INST_STATE["current"]
 
     return {
-        "apk_libs": apk_libs,
-        "termux_connected": termux_connected,
-        "termux_installing": termux_installing,
-        "termux_current": termux_current,
-        "termux_items": termux_items,
+        "mode": "native_termux_v5",
+        "apk_libs": core_libs,
+        "termux_connected": True,
+        "termux_installing": is_inst,
+        "termux_current": cur_inst,
+        "termux_items": pro_libs,
         "missing": missing,
-        "helper_synced": os.path.isfile(helper_path),
-        "helper_path": helper_path,
         "install_cmd": install_cmd,
-        "helper_start_cmd": helper_cmd,
-        "allinone_cmd": setup_cmd,
+        "allinone_cmd": install_cmd,
     }
 
 
@@ -4135,11 +4174,14 @@ def handle_get(handler, parsed, qs):
         handler.send_json({"files": xmls})
 
     elif parsed.path == "/api/termux_install_status":
-        try:
-            with urllib.request.urlopen("http://127.0.0.1:8090/bridge/install_status", timeout=2) as r:
-                handler.send_json(json.loads(r.read().decode("utf-8")))
-        except Exception as e:
-            handler.send_json({"running": False, "done": True, "logs": [], "error": str(e)})
+        with NATIVE_INST_LOCK:
+            handler.send_json({
+                "running": NATIVE_INST_STATE["running"],
+                "done": NATIVE_INST_STATE["done"],
+                "current": NATIVE_INST_STATE["current"],
+                "error": NATIVE_INST_STATE["error"],
+                "logs": list(NATIVE_INST_STATE["logs"]),
+            })
     else:
         return False
     return True
@@ -4629,17 +4671,8 @@ def handle_post(handler, parsed, qs, body):
     elif parsed.path == "/api/termux_install":
         req = json.loads(body.decode("utf-8") or "{}")
         pkgs = req.get("packages") or []
-        try:
-            payload = json.dumps({"packages": pkgs}).encode("utf-8")
-            ureq = urllib.request.Request(
-                "http://127.0.0.1:8090/bridge/install",
-                data=payload, headers={"Content-Type": "application/json"}, method="POST",
-            )
-            with urllib.request.urlopen(ureq, timeout=3) as r:
-                handler.send_json({"via": "helper", **json.loads(r.read().decode("utf-8"))})
-        except Exception:
-            st = _get_hybrid_status()
-            handler.send_json({"via": "intent", "install_cmd": st["install_cmd"], "helper_start_cmd": st["helper_start_cmd"]})
+        threading.Thread(target=_native_install_worker, args=(pkgs,), daemon=True).start()
+        handler.send_json({"via": "helper", "ok": True, "started": True})
 
     else:
         return False

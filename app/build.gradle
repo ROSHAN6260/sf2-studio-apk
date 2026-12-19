@@ -1,6 +1,5 @@
 plugins {
     id 'com.android.application'
-    id 'com.chaquo.python'
 }
 
 android {
@@ -8,15 +7,11 @@ android {
     compileSdk 34
 
     defaultConfig {
-        applicationId "com.roshanx.sf2studio.standalone"
+        applicationId "com.roshanx.sf2studio.bundle"
         minSdk 24
         targetSdk 34
-        versionCode 43
-        versionName "4.3.0-Bundle-Pro"
-
-        ndk {
-            abiFilters "arm64-v8a"
-        }
+        versionCode 50
+        versionName "5.0.0-AutoTermux"
     }
 
     buildTypes {
@@ -31,21 +26,5 @@ android {
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
-    }
-}
-
-chaquopy {
-    defaultConfig {
-        version = "3.11"
-        buildPython("python3")
-        pip {
-            install("pillow")
-            install("fonttools")
-            install("attrs")
-            install("fsspec")
-            install("archspec")
-            install("typing-extensions")
-            // AUTO_EXTRA_WHEELS
-        }
     }
 }

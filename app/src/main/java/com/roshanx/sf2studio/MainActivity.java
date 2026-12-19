@@ -2,11 +2,12 @@ package com.roshanx.sf2studio;
 
 import android.Manifest;
 import android.app.Activity;
-import android.content.Intent;
-import android.content.pm.PackageManager;
+import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.net.Uri;
@@ -37,11 +38,6 @@ import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
-import android.app.AlertDialog;
-
-import com.chaquo.python.PyObject;
-import com.chaquo.python.Python;
-import com.chaquo.python.android.AndroidPlatform;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -53,31 +49,35 @@ public class MainActivity extends Activity {
     private static final int REQ_FILE_CHOOSER = 1001;
     private static final int REQ_STORAGE_PERM = 1002;
     private static final int REQ_TERMUX_PERM = 1003;
+
     private static final String PERM_TERMUX = "com.termux.permission.RUN_COMMAND";
-    private String pendingTermuxCmd = null;
+    private static final String ENGINE_VERSION = "5.0.0";
+    private static final int SERVER_PORT = 8085;
+    private static final String SERVER_URL = "http://127.0.0.1:" + SERVER_PORT + "/";
+    private static final String PING_URL = "http://127.0.0.1:" + SERVER_PORT + "/api/ping";
+    private static final String SHUTDOWN_URL = "http://127.0.0.1:" + SERVER_PORT + "/api/shutdown";
+    private static final String SERVER_DIR_NAME = ".sf2_bundle_v5";
 
     private WebView webView;
     private LinearLayout splashView;
     private TextView statusText;
     private TextView subText;
     private ProgressBar progressBar;
-    private Button retryBtn;
     private Button permBtn;
+    private Button retryBtn;
+    private Button copyFixBtn;
 
     private ValueCallback<Uri[]> filePathCallback;
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
-    private int activePort = 0;
+    private volatile boolean serverReady = false;
+    private volatile boolean launching = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         buildUI();
-        if (hasStoragePermission()) {
-            startEmbeddedStudio();
-        } else {
-            showStoragePrompt();
-        }
+        checkPermissionsAndLaunch();
     }
 
     private void buildUI() {
@@ -112,7 +112,7 @@ public class MainActivity extends Activity {
         splashView.addView(title);
 
         TextView badge = new TextView(this);
-        badge.setText("v4.3  •  Universal TexDec • FSB5 Vorbis & SOUNDS_JUNE");
+        badge.setText("v5.0  •  Auto-Termux Native Engine (Full Speed)");
         badge.setTextColor(Color.parseColor("#38bdf8"));
         badge.setTextSize(12.5f);
         badge.setGravity(Gravity.CENTER);
@@ -127,46 +127,75 @@ public class MainActivity extends Activity {
         splashView.addView(progressBar, pbLp);
 
         statusText = new TextView(this);
-        statusText.setText("Starting Bundle Engine...");
+        statusText.setText("Starting Native Termux Engine...");
         statusText.setTextColor(Color.parseColor("#34d399"));
-        statusText.setTextSize(13.5f);
+        statusText.setTextSize(14f);
         statusText.setGravity(Gravity.CENTER);
         statusText.setPadding(0, 20, 0, 6);
         splashView.addView(statusText);
 
         subText = new TextView(this);
-        subText.setText("UnityPy + Native TexDec + Hybrid Termux Bridge load ho raha hai...");
+        subText.setText("UnityPy + ASTC + FFmpeg + Universal TexDec auto-connect ho raha hai...");
         subText.setTextColor(Color.parseColor("#94a3b8"));
-        subText.setTextSize(11.5f);
+        subText.setTextSize(12f);
         subText.setGravity(Gravity.CENTER);
         splashView.addView(subText);
 
         permBtn = new Button(this);
-        permBtn.setText("Allow All Files Access (/sdcard/SF2)");
+        permBtn.setText("Grant Required Permission");
         permBtn.setBackgroundColor(Color.parseColor("#0ea5e9"));
         permBtn.setTextColor(Color.parseColor("#0b1120"));
         permBtn.setVisibility(View.GONE);
         LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         btnLp.topMargin = 20;
-        permBtn.setOnClickListener(v -> requestStoragePermission());
+        permBtn.setOnClickListener(v -> checkPermissionsAndLaunch());
         splashView.addView(permBtn, btnLp);
 
         retryBtn = new Button(this);
-        retryBtn.setText("Retry Launch");
-        retryBtn.setBackgroundColor(Color.parseColor("#38bdf8"));
+        retryBtn.setText("Retry Auto-Start");
+        retryBtn.setBackgroundColor(Color.parseColor("#10b981"));
         retryBtn.setTextColor(Color.parseColor("#0b1120"));
         retryBtn.setVisibility(View.GONE);
         LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        rLp.topMargin = 14;
-        retryBtn.setOnClickListener(v -> startEmbeddedStudio());
+        rLp.topMargin = 18;
+        retryBtn.setOnClickListener(v -> startAutoTermuxServer());
         splashView.addView(retryBtn, rLp);
+
+        copyFixBtn = new Button(this);
+        copyFixBtn.setText("Copy 1-Line Termux Start Command");
+        copyFixBtn.setBackgroundColor(Color.parseColor("#f59e0b"));
+        copyFixBtn.setTextColor(Color.parseColor("#0b1120"));
+        copyFixBtn.setVisibility(View.GONE);
+        LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        cLp.topMargin = 12;
+        copyFixBtn.setOnClickListener(v -> {
+            String cmd = getOneLineBootstrapCmd();
+            copyTextToClipboard(cmd);
+            Toast.makeText(this, "Command copied! Termux kholkar paste karein.", Toast.LENGTH_LONG).show();
+        });
+        splashView.addView(copyFixBtn, cLp);
 
         root.addView(splashView, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
         setContentView(root);
+    }
+
+    private File getServerDir() {
+        File sf2 = new File(Environment.getExternalStorageDirectory(), "SF2");
+        File dir = new File(sf2, SERVER_DIR_NAME);
+        if (!dir.exists()) dir.mkdirs();
+        return dir;
+    }
+
+    private String getOneLineBootstrapCmd() {
+        String srvPath = new File(getServerDir(), "bundle_studio_pro.py").getAbsolutePath();
+        return "mkdir -p ~/.termux && (grep -q '^allow-external-apps *= *true' ~/.termux/termux.properties 2>/dev/null "
+                + "|| echo 'allow-external-apps=true' >> ~/.termux/termux.properties) && "
+                + "termux-reload-settings 2>/dev/null || true; python " + srvPath;
     }
 
     private boolean hasStoragePermission() {
@@ -176,12 +205,52 @@ public class MainActivity extends Activity {
         return checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
     }
 
-    private void showStoragePrompt() {
-        progressBar.setVisibility(View.GONE);
-        permBtn.setVisibility(View.VISIBLE);
-        statusText.setText("Storage Permission Zaroori Hai");
-        subText.setText("/sdcard/SF2 folder se bundles aur models read/save karne ke liye permission allow karein.");
-        requestStoragePermission();
+    private boolean isTermuxInstalled() {
+        try {
+            getPackageManager().getPackageInfo("com.termux", 0);
+            return true;
+        } catch (Throwable e) {
+            return false;
+        }
+    }
+
+    private boolean hasTermuxPermission() {
+        if (!isTermuxInstalled()) return false;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            return checkSelfPermission(PERM_TERMUX) == PackageManager.PERMISSION_GRANTED;
+        }
+        return true;
+    }
+
+    private void checkPermissionsAndLaunch() {
+        if (!hasStoragePermission()) {
+            progressBar.setVisibility(View.GONE);
+            permBtn.setVisibility(View.VISIBLE);
+            permBtn.setText("Allow All Files Access (/sdcard/SF2)");
+            statusText.setText("Storage Permission Zaroori Hai");
+            subText.setText("/sdcard/SF2 mein bundles aur server sync karne ke liye permission allow karein.");
+            requestStoragePermission();
+            return;
+        }
+        if (!isTermuxInstalled()) {
+            progressBar.setVisibility(View.GONE);
+            retryBtn.setVisibility(View.VISIBLE);
+            statusText.setText("Termux Installed Nahi Mila");
+            subText.setText("Please Termux install karein aur Retry Auto-Start dabayein.");
+            return;
+        }
+        if (!hasTermuxPermission()) {
+            progressBar.setVisibility(View.GONE);
+            permBtn.setVisibility(View.VISIBLE);
+            permBtn.setText("Allow Termux Auto-Start");
+            statusText.setText("Termux Auto-Start Permission Allow Karein");
+            subText.setText("Ek baar Allow karne ke baad Termux har baar background mein auto-start hoga.");
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                requestPermissions(new String[]{PERM_TERMUX}, REQ_TERMUX_PERM);
+            }
+            return;
+        }
+        startAutoTermuxServer();
     }
 
     private void requestStoragePermission() {
@@ -202,50 +271,167 @@ public class MainActivity extends Activity {
         }
     }
 
-    @Override
-    protected void onResume() {
-        super.onResume();
-        if (activePort > 0) {
-            ensureTermuxHelperRunningAsync();
+    private void extractServerAssets() throws Exception {
+        File dstDir = getServerDir();
+        String[] assetFiles = getAssets().list("sf2_bundle_server");
+        if (assetFiles == null || assetFiles.length == 0) return;
+
+        // Check if version matches and all files already exist
+        File verFile = new File(dstDir, "version.txt");
+        boolean needExtract = !verFile.exists();
+        if (!needExtract) {
+            try {
+                byte[] b = new byte[(int) Math.min(verFile.length(), 64)];
+                try (InputStream is = new java.io.FileInputStream(verFile)) {
+                    int n = is.read(b);
+                    String cur = n > 0 ? new String(b, 0, n, "UTF-8").trim() : "";
+                    if (!ENGINE_VERSION.equals(cur)) needExtract = true;
+                }
+            } catch (Exception e) {
+                needExtract = true;
+            }
         }
-        if (activePort == 0 && hasStoragePermission() && permBtn.getVisibility() == View.VISIBLE) {
-            permBtn.setVisibility(View.GONE);
-            startEmbeddedStudio();
+        for (String fn : assetFiles) {
+            if (!new File(dstDir, fn).exists()) {
+                needExtract = true;
+                break;
+            }
+        }
+        if (!needExtract) return;
+
+        for (String fn : assetFiles) {
+            File out = new File(dstDir, fn);
+            try (InputStream is = getAssets().open("sf2_bundle_server/" + fn);
+                 FileOutputStream fos = new FileOutputStream(out)) {
+                byte[] buf = new byte[16384];
+                int n;
+                while ((n = is.read(buf)) > 0) fos.write(buf, 0, n);
+            }
         }
     }
 
-    private void startEmbeddedStudio() {
-        progressBar.setVisibility(View.VISIBLE);
-        retryBtn.setVisibility(View.GONE);
-        permBtn.setVisibility(View.GONE);
-        statusText.setText("Starting embedded Python engine...");
-        subText.setText("Bundle Editor v3.2 + 3D Model Editor v15 load ho raha hai...");
+    private String pingServerVersion() {
+        try {
+            HttpURLConnection c = (HttpURLConnection) new URL(PING_URL).openConnection();
+            c.setConnectTimeout(450);
+            c.setReadTimeout(450);
+            int code = c.getResponseCode();
+            if (code == 200) {
+                byte[] buf = new byte[512];
+                int n = c.getInputStream().read(buf);
+                c.disconnect();
+                return n > 0 ? new String(buf, 0, n, "UTF-8") : "ok";
+            }
+            c.disconnect();
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    private boolean launchTermuxBackground(String shellCmd) {
+        try {
+            Intent intent = new Intent();
+            intent.setClassName("com.termux", "com.termux.app.RunCommandService");
+            intent.setAction("com.termux.RUN_COMMAND");
+            intent.putExtra("com.termux.RUN_COMMAND_PATH", "/data/data/com.termux/files/usr/bin/bash");
+            intent.putExtra("com.termux.RUN_COMMAND_ARGUMENTS", new String[]{"-lc", shellCmd});
+            intent.putExtra("com.termux.RUN_COMMAND_WORKDIR", "/data/data/com.termux/files/home");
+            intent.putExtra("com.termux.RUN_COMMAND_BACKGROUND", true);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(intent);
+            } else {
+                startService(intent);
+            }
+            return true;
+        } catch (Throwable e) {
+            return false;
+        }
+    }
+
+    private void startAutoTermuxServer() {
+        if (launching) return;
+        launching = true;
+        uiHandler.post(() -> {
+            progressBar.setVisibility(View.VISIBLE);
+            permBtn.setVisibility(View.GONE);
+            retryBtn.setVisibility(View.GONE);
+            copyFixBtn.setVisibility(View.GONE);
+            statusText.setText("Syncing & Starting Native Termux Engine...");
+            subText.setText("1-2 second mein studio automatically khul jayega...");
+        });
 
         new Thread(() -> {
             try {
-                if (!Python.isStarted()) {
-                    Python.start(new AndroidPlatform(MainActivity.this));
+                extractServerAssets();
+                String srvPath = new File(getServerDir(), "bundle_studio_pro.py").getAbsolutePath();
+                String logPath = new File(getServerDir(), "server.log").getAbsolutePath();
+
+                String pong = pingServerVersion();
+                if (pong != null && !pong.contains(ENGINE_VERSION)) {
+                    // Restart outdated server version cleanly
+                    try {
+                        HttpURLConnection c = (HttpURLConnection) new URL(SHUTDOWN_URL).openConnection();
+                        c.setConnectTimeout(400);
+                        c.getResponseCode();
+                        c.disconnect();
+                        Thread.sleep(450);
+                    } catch (Throwable ignored) {}
+                    pong = null;
                 }
-                PyObject entry = Python.getInstance().getModule("android_entry");
-                entry.callAttr("set_native_lib_dir", getApplicationInfo().nativeLibraryDir);
-                int port = entry.callAttr("start_server", 8080).toInt();
-                activePort = port;
-                ensureTermuxHelperRunningAsync();
-                final String url = "http://127.0.0.1:" + port + "/";
-                uiHandler.post(() -> {
-                    webView.setVisibility(View.VISIBLE);
-                    webView.loadUrl(url);
-                });
+
+                if (pong == null) {
+                    String cmd = "nohup python " + srvPath + " >" + logPath + " 2>&1 &";
+                    launchTermuxBackground(cmd);
+                    for (int i = 0; i < 36; i++) {
+                        Thread.sleep(300);
+                        pong = pingServerVersion();
+                        if (pong != null) break;
+                    }
+                }
+
+                if (pong != null) {
+                    serverReady = true;
+                    uiHandler.post(() -> {
+                        webView.setVisibility(View.VISIBLE);
+                        webView.loadUrl(SERVER_URL);
+                    });
+                } else {
+                    uiHandler.post(() -> {
+                        progressBar.setVisibility(View.GONE);
+                        retryBtn.setVisibility(View.VISIBLE);
+                        copyFixBtn.setVisibility(View.VISIBLE);
+                        statusText.setText("Termux Background Launch Ready Nahi Hua");
+                        subText.setText("Agar pehli baar chala rahe hain to 'Copy 1-Line Termux Start Command' dabakar ek baar Termux mein paste karein, phir Retry dabayein.");
+                    });
+                }
             } catch (final Throwable t) {
-                t.printStackTrace();
                 uiHandler.post(() -> {
                     progressBar.setVisibility(View.GONE);
                     retryBtn.setVisibility(View.VISIBLE);
+                    copyFixBtn.setVisibility(View.VISIBLE);
                     statusText.setText("Startup Error");
                     subText.setText(String.valueOf(t.getMessage()));
                 });
+            } finally {
+                launching = false;
             }
         }).start();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (!serverReady && !launching && hasStoragePermission() && hasTermuxPermission()) {
+            startAutoTermuxServer();
+        } else if (serverReady && hasTermuxPermission()) {
+            // Silently keep native server alive if Android paused Termux while in background
+            new Thread(() -> {
+                if (pingServerVersion() == null) {
+                    String srvPath = new File(getServerDir(), "bundle_studio_pro.py").getAbsolutePath();
+                    String logPath = new File(getServerDir(), "server.log").getAbsolutePath();
+                    launchTermuxBackground("nohup python " + srvPath + " >" + logPath + " 2>&1 &");
+                }
+            }).start();
+        }
     }
 
     private void configureWebView() {
@@ -256,59 +442,46 @@ public class MainActivity extends Activity {
         ws.setAllowContentAccess(true);
         ws.setUseWideViewPort(true);
         ws.setLoadWithOverviewMode(true);
-        ws.setSupportZoom(true);
         ws.setBuiltInZoomControls(true);
         ws.setDisplayZoomControls(false);
+        ws.setSupportZoom(true);
         ws.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
 
         webView.addJavascriptInterface(new BlobDownloadBridge(), "AndroidDL");
-        webView.addJavascriptInterface(new TermuxBridge(), "AndroidTermux");
+        webView.addJavascriptInterface(new TermuxClipboardBridge(), "AndroidTermux");
 
         webView.setWebViewClient(new WebViewClient() {
             @Override
-            public boolean shouldOverrideUrlLoading(WebView view, String url) {
-                if (url != null && url.startsWith("http://127.0.0.1")) {
-                    view.loadUrl(url);
-                    return true;
-                }
-                return false;
-            }
-
-            @Override
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
-                if (splashView != null && splashView.getVisibility() == View.VISIBLE) {
-                    splashView.animate()
-                            .alpha(0f)
-                            .setDuration(260)
-                            .withEndAction(() -> splashView.setVisibility(View.GONE))
-                            .start();
+                if (splashView.getVisibility() == View.VISIBLE) {
+                    splashView.animate().alpha(0f).setDuration(200).withEndAction(() -> splashView.setVisibility(View.GONE)).start();
                 }
             }
         });
 
         webView.setWebChromeClient(new WebChromeClient() {
             @Override
-            public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
+            public boolean onShowFileChooser(WebView wv, ValueCallback<Uri[]> cb, FileChooserParams params) {
                 if (filePathCallback != null) filePathCallback.onReceiveValue(null);
-                filePathCallback = callback;
-                Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
-                intent.addCategory(Intent.CATEGORY_OPENABLE);
-                intent.setType("*/*");
-                if (params != null && params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE) {
-                    intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
-                }
+                filePathCallback = cb;
                 try {
+                    Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
+                    intent.addCategory(Intent.CATEGORY_OPENABLE);
+                    intent.setType("*/*");
+                    if (params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE) {
+                        intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                    }
                     startActivityForResult(Intent.createChooser(intent, "Select File"), REQ_FILE_CHOOSER);
+                    return true;
                 } catch (Exception e) {
                     filePathCallback = null;
                     return false;
                 }
-                return true;
             }
 
             @Override
-            public boolean onJsAlert(WebView view, String url, String message, final JsResult result) {
+            public boolean onJsAlert(WebView view, String url, String message, JsResult result) {
                 new AlertDialog.Builder(MainActivity.this)
                         .setMessage(message)
                         .setPositiveButton("OK", (d, w) -> result.confirm())
@@ -318,18 +491,18 @@ public class MainActivity extends Activity {
             }
 
             @Override
-            public boolean onJsConfirm(WebView view, String url, String message, final JsResult result) {
+            public boolean onJsConfirm(WebView view, String url, String message, JsResult result) {
                 new AlertDialog.Builder(MainActivity.this)
                         .setMessage(message)
-                        .setPositiveButton("Yes", (d, w) -> result.confirm())
-                        .setNegativeButton("No", (d, w) -> result.cancel())
+                        .setPositiveButton("OK", (d, w) -> result.confirm())
+                        .setNegativeButton("Cancel", (d, w) -> result.cancel())
                         .setOnCancelListener(d -> result.cancel())
                         .show();
                 return true;
             }
 
             @Override
-            public boolean onJsPrompt(WebView view, String url, String message, String defaultValue, final JsPromptResult result) {
+            public boolean onJsPrompt(WebView view, String url, String message, String defaultValue, JsPromptResult result) {
                 final EditText input = new EditText(MainActivity.this);
                 input.setText(defaultValue);
                 new AlertDialog.Builder(MainActivity.this)
@@ -388,6 +561,15 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void copyTextToClipboard(String txt) {
+        uiHandler.post(() -> {
+            try {
+                ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("SF2 Command", txt));
+            } catch (Throwable ignored) {}
+        });
+    }
+
     private class BlobDownloadBridge {
         @JavascriptInterface
         public void saveBase64(String fileName, String b64) {
@@ -404,145 +586,19 @@ public class MainActivity extends Activity {
         }
     }
 
-
-    private void ensureTermuxHelperRunningAsync() {
-        if (!hasTermuxPermission()) return;
-        new Thread(() -> {
-            try {
-                HttpURLConnection c = (HttpURLConnection) new URL("http://127.0.0.1:8090/bridge/ping").openConnection();
-                c.setConnectTimeout(500);
-                c.setReadTimeout(500);
-                int code = c.getResponseCode();
-                c.disconnect();
-                if (code == 200) return;
-            } catch (Throwable ignored) {}
-            String cmd = "nohup python /sdcard/SF2/.sf2_bundle_studio/sf2_termux_helper.py >/dev/null 2>&1 &";
-            launchTermuxCommand(cmd, true);
-        }).start();
-    }
-
-    private boolean isTermuxInstalled() {
-        try {
-            getPackageManager().getPackageInfo("com.termux", 0);
-            return true;
-        } catch (Throwable e) {
-            return false;
-        }
-    }
-
-    private boolean hasTermuxPermission() {
-        if (!isTermuxInstalled()) return false;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            return checkSelfPermission(PERM_TERMUX) == PackageManager.PERMISSION_GRANTED;
-        }
-        return true;
-    }
-
-    private boolean launchTermuxCommand(String shellCmd, boolean background) {
-        try {
-            Intent intent = new Intent();
-            intent.setClassName("com.termux", "com.termux.app.RunCommandService");
-            intent.setAction("com.termux.RUN_COMMAND");
-            intent.putExtra("com.termux.RUN_COMMAND_PATH", "/data/data/com.termux/files/usr/bin/bash");
-            if (background) {
-                intent.putExtra("com.termux.RUN_COMMAND_ARGUMENTS", new String[]{"-lc", shellCmd});
-                intent.putExtra("com.termux.RUN_COMMAND_BACKGROUND", true);
-            } else {
-                intent.putExtra("com.termux.RUN_COMMAND_ARGUMENTS", new String[]{"-lc", shellCmd + "; echo ''; echo '--- Done! You can switch back to SF2 Bundle Studio ---'; read"});
-                intent.putExtra("com.termux.RUN_COMMAND_BACKGROUND", false);
-                intent.putExtra("com.termux.RUN_COMMAND_SESSION_ACTION", "0");
-            }
-            intent.putExtra("com.termux.RUN_COMMAND_WORKDIR", "/data/data/com.termux/files/home");
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                startForegroundService(intent);
-            } else {
-                startService(intent);
-            }
-            return true;
-        } catch (Throwable e) {
-            return false;
-        }
-    }
-
-    private class TermuxBridge {
-        @JavascriptInterface
-        public boolean isTermuxInstalledJs() {
-            return isTermuxInstalled();
-        }
-
-        @JavascriptInterface
-        public boolean hasPermission() {
-            return hasTermuxPermission();
-        }
-
+    private class TermuxClipboardBridge {
         @JavascriptInterface
         public void copyText(String txt) {
-            uiHandler.post(() -> {
-                try {
-                    ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-                    if (cm != null) {
-                        cm.setPrimaryClip(ClipData.newPlainText("SF2 Command", txt));
-                        Toast.makeText(MainActivity.this, "Command copied to clipboard!", Toast.LENGTH_SHORT).show();
-                    }
-                } catch (Throwable ignored) {}
-            });
-        }
-
-        @JavascriptInterface
-        public boolean autoStartHelper() {
-            if (!hasTermuxPermission()) return false;
-            String cmd = "nohup python /sdcard/SF2/.sf2_bundle_studio/sf2_termux_helper.py >/dev/null 2>&1 &";
-            return launchTermuxCommand(cmd, true);
-        }
-
-        @JavascriptInterface
-        public String runCommand(String shellCmd) {
-            if (!isTermuxInstalled()) {
-                copyText(shellCmd);
-                return "NO_TERMUX";
-            }
-            if (!hasTermuxPermission()) {
-                pendingTermuxCmd = shellCmd;
-                uiHandler.post(() -> {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                        requestPermissions(new String[]{PERM_TERMUX}, REQ_TERMUX_PERM);
-                    }
-                });
-                return "PERM_REQUESTED";
-            }
-            boolean ok = launchTermuxCommand(shellCmd, false);
-            if (!ok) {
-                copyText(shellCmd);
-                return "BLOCKED";
-            }
-            return "OK";
+            copyTextToClipboard(txt);
+            uiHandler.post(() -> Toast.makeText(MainActivity.this, "Copied!", Toast.LENGTH_SHORT).show());
         }
     }
 
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        if (requestCode == REQ_TERMUX_PERM) {
-            boolean granted = grantResults != null && grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
-            if (granted) {
-                if (pendingTermuxCmd != null) {
-                    String cmd = pendingTermuxCmd;
-                    pendingTermuxCmd = null;
-                    if (!launchTermuxCommand(cmd, false)) {
-                        new TermuxBridge().copyText(cmd);
-                    }
-                }
-                uiHandler.post(() -> {
-                    if (webView != null) {
-                        webView.evaluateJavascript("window.onTermuxPermResult && window.onTermuxPermResult(true);", null);
-                    }
-                });
-            } else {
-                if (pendingTermuxCmd != null) {
-                    new TermuxBridge().copyText(pendingTermuxCmd);
-                    pendingTermuxCmd = null;
-                }
-            }
+        if (requestCode == REQ_TERMUX_PERM || requestCode == REQ_STORAGE_PERM) {
+            checkPermissionsAndLaunch();
         }
     }
 
@@ -564,11 +620,7 @@ public class MainActivity extends Activity {
             filePathCallback.onReceiveValue(results);
             filePathCallback = null;
         } else if (reqCode == REQ_STORAGE_PERM) {
-            if (hasStoragePermission()) {
-                startEmbeddedStudio();
-            } else {
-                Toast.makeText(this, "Storage permission needed for /sdcard/SF2", Toast.LENGTH_LONG).show();
-            }
+            checkPermissionsAndLaunch();
         }
     }
 
@@ -586,16 +638,11 @@ public class MainActivity extends Activity {
         super.onDestroy();
         new Thread(() -> {
             try {
-                if (Python.isStarted()) {
-                    Python.getInstance().getModule("android_entry").callAttr("stop_server");
-                }
-                try {
-                    HttpURLConnection c = (HttpURLConnection) new URL("http://127.0.0.1:8090/bridge/shutdown").openConnection();
-                    c.setConnectTimeout(400);
-                    c.setReadTimeout(400);
-                    c.getResponseCode();
-                    c.disconnect();
-                } catch (Throwable ignored) {}
+                HttpURLConnection c = (HttpURLConnection) new URL(SHUTDOWN_URL).openConnection();
+                c.setConnectTimeout(500);
+                c.setReadTimeout(500);
+                c.getResponseCode();
+                c.disconnect();
             } catch (Throwable ignored) {}
         }).start();
     }

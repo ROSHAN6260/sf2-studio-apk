@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "SF2_Studio_Standalone"
+rootProject.name = "SF2_Bundle_Studio_v5"
 include ":app"

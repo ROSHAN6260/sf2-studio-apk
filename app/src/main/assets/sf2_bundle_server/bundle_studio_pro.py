@@ -1,21 +1,39 @@
 #!/usr/bin/env python3
 """
-SF2 Asset Bundle Studio Pro v4.3 — Dedicated Standalone + Full-Auto Hybrid Server
+SF2 Asset Bundle Studio Pro v5.0 — Native Termux Server (Port 8085)
+Auto-launched & auto-closed by SF2 Bundle Studio Pro (~600 KB Android APK).
 """
-import base64
+import importlib.util
 import http.server
 import json
 import os
 import socketserver
+import sys
 import threading
 import traceback
+import types
 import urllib.parse
+import urllib.request
+
+PORT = 8085
+VERSION = "5.0.0"
+BASE_DIR = "/sdcard/SF2"
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+SERVER_REF = {"httpd": None}
+
+# Pure-Python LZ4 fallback only if native lz4 is not installed yet
+if importlib.util.find_spec("lz4") is None and "lz4" not in sys.modules:
+    try:
+        import _lz4_pure
+        lz4_pkg = types.ModuleType("lz4")
+        lz4_pkg.__path__ = []
+        lz4_pkg.block = _lz4_pure
+        sys.modules["lz4"] = lz4_pkg
+        sys.modules["lz4.block"] = _lz4_pure
+    except Exception:
+        pass
 
 import bundle_editor
-
-PORT = 8080
-BASE_DIR = "/sdcard/SF2"
-SERVER_REF = {"httpd": None}
 
 
 def _read_exact(rfile, length):
@@ -64,9 +82,9 @@ class BundleHandler(http.server.BaseHTTPRequestHandler):
             if parsed.path in ("/", "/index.html"):
                 return self.send_html(bundle_editor.HTML_PAGE)
             if parsed.path == "/api/ping":
-                return self.send_json({"ok": True, "version": "4.3"})
+                return self.send_json({"ok": True, "version": VERSION, "engine": "native_termux"})
             if parsed.path == "/api/shutdown":
-                self.send_json({"ok": True})
+                self.send_json({"ok": True, "closing": True})
                 threading.Thread(
                     target=lambda: SERVER_REF["httpd"] and SERVER_REF["httpd"].shutdown(),
                     daemon=True,
@@ -99,43 +117,42 @@ class BundleHandler(http.server.BaseHTTPRequestHandler):
                 pass
 
 
-def sync_termux_helper_to_sdcard():
-    """Unconditionally writes embedded sf2_termux_helper.py to /sdcard/SF2/.sf2_bundle_studio/."""
+def _ping_existing(port=PORT):
     try:
-        import _embedded_helper
-        data = base64.b64decode(_embedded_helper.HELPER_B64)
-        dst_dir = os.path.join(BASE_DIR, ".sf2_bundle_studio")
-        os.makedirs(dst_dir, exist_ok=True)
-        dst = os.path.join(dst_dir, "sf2_termux_helper.py")
-        if (not os.path.isfile(dst)) or open(dst, "rb").read() != data:
-            with open(dst, "wb") as df:
-                df.write(data)
-        return dst
-    except Exception as e:
-        print(f"[WARN] sync_termux_helper_to_sdcard: {e}", flush=True)
-        return ""
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/ping", timeout=0.6) as r:
+            if r.status == 200:
+                return json.loads(r.read().decode("utf-8"))
+    except Exception:
+        pass
+    return None
 
 
-def start_server(preferred_port=PORT):
+def start_server(port=PORT):
     os.makedirs(BASE_DIR, exist_ok=True)
-    sync_termux_helper_to_sdcard()
-    bundle_editor.configure(BASE_DIR, os.path.join(BASE_DIR, ".sf2_bundle_studio"))
+    bundle_editor.configure(BASE_DIR, SCRIPT_DIR)
     bundle_editor.reload_runtime_modules()
-    for p in range(int(preferred_port), int(preferred_port) + 20):
-        try:
-            httpd = ReusableHTTPServer(("127.0.0.1", p), BundleHandler)
-            SERVER_REF["httpd"] = httpd
-            return httpd, httpd.server_address[1]
-        except OSError:
-            continue
-    raise RuntimeError("No free localhost port available (8080-8099)")
+    httpd = ReusableHTTPServer(("127.0.0.1", int(port)), BundleHandler)
+    SERVER_REF["httpd"] = httpd
+    return httpd, httpd.server_address[1]
 
 
 if __name__ == "__main__":
+    existing = _ping_existing(PORT)
+    if existing and existing.get("version") == VERSION:
+        print(f"[OK] SF2 Bundle Studio v{VERSION} already running on 127.0.0.1:{PORT}", flush=True)
+        sys.exit(0)
+    elif existing:
+        try:
+            urllib.request.urlopen(f"http://127.0.0.1:{PORT}/api/shutdown", timeout=0.8)
+            import time
+            time.sleep(0.4)
+        except Exception:
+            pass
+
     httpd, bound_port = start_server(PORT)
     print(f"\n========================================================")
-    print(f"  SF2 Asset Bundle Studio Pro v4.3 (Full Auto Edition)")
-    print(f"  Open in Chrome: http://127.0.0.1:{bound_port}/")
+    print(f"  SF2 Bundle Studio Pro v{VERSION} (Native Termux Engine)")
+    print(f"  Running on http://127.0.0.1:{bound_port}/")
     print(f"========================================================\n", flush=True)
     try:
         httpd.serve_forever()
