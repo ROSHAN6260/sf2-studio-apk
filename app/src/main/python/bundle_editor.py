@@ -24,6 +24,12 @@ import types
 import uuid
 import wave
 import zlib
+import urllib.request
+import datetime
+try:
+    import _tex_universal as TEX_UNI
+except Exception:
+    TEX_UNI = None
 
 sys.dont_write_bytecode = True
 
@@ -367,6 +373,35 @@ def _decode_with_texture2ddecoder(raw, w, h, fmt):
     return None
 
 
+def _read_texture_raw_bytes(data):
+    raw = b""
+    try:
+        if hasattr(data, "get_image_data"):
+            raw = bytes(data.get_image_data() or b"")
+    except Exception:
+        pass
+    if not raw:
+        try:
+            raw = bytes(getattr(data, "image_data", b"") or b"")
+        except Exception:
+            pass
+    if not raw:
+        try:
+            sd = getattr(data, "m_StreamData", None)
+            if sd is not None and STATE.get("env") is not None:
+                spath = getattr(sd, "path", "") if not isinstance(sd, dict) else sd.get("path", "")
+                off = int(getattr(sd, "offset", 0) if not isinstance(sd, dict) else sd.get("offset", 0) or 0)
+                sz = int(getattr(sd, "size", 0) if not isinstance(sd, dict) else sd.get("size", 0) or 0)
+                res_name = os.path.basename(spath or "")
+                if res_name and sz > 0 and res_name in STATE["env"].file.files:
+                    rf = STATE["env"].file.files[res_name]
+                    rb = bytes(rf.bytes) if hasattr(rf, "bytes") else bytes(rf.save())
+                    raw = rb[off : off + sz]
+        except Exception:
+            pass
+    return raw
+
+
 def decode_texture_to_pil(tex_obj):
     pid_key = str(tex_obj.path_id)
     if pid_key in STATE["img_cache"]:
@@ -380,7 +415,20 @@ def decode_texture_to_pil(tex_obj):
         w = int(getattr(data, "m_Width", 0) or 0)
         h = int(getattr(data, "m_Height", 0) or 0)
         fmt = int(getattr(data, "m_TextureFormat", 0) or 0)
+        raw = _read_texture_raw_bytes(data)
 
+        # Tier 0: Fast & exact Universal Decoder for ALL uncompressed RGB/RGBA/16-bit/8-bit formats first!
+        # (Guarantees RGB24, RGBA32, ARGB32, BGRA32, RGB565, RGBA4444, ARGB4444, Alpha8, R8, RG16, R16 NEVER fail!)
+        if TEX_UNI is not None and raw and w > 0 and h > 0 and fmt in (1, 2, 3, 4, 5, 7, 9, 13, 14, 17, 20, 62, 63):
+            try:
+                img = TEX_UNI.decode_universal(raw, w, h, fmt)
+                if img is not None:
+                    STATE["img_cache"][pid_key] = img
+                    return img
+            except Exception:
+                pass
+
+        # Tier 1: UnityPy native data.image
         native_err = ""
         try:
             img = data.image
@@ -391,71 +439,30 @@ def decode_texture_to_pil(tex_obj):
         except Exception as e1:
             native_err = str(e1)
 
-        raw = b""
-        try:
-            if hasattr(data, "get_image_data"):
-                raw = bytes(data.get_image_data() or b"")
-            if not raw:
-                raw = bytes(getattr(data, "image_data", b"") or b"")
-        except Exception:
-            raw = bytes(getattr(data, "image_data", b"") or b"")
-
         if not raw or w <= 0 or h <= 0:
-            raise RuntimeError(f"Empty data (w={w}, h={h}, fmt={fmt}) {native_err}")
+            raise RuntimeError(f"Empty texture data (w={w}, h={h}, fmt={fmt}) {native_err}")
 
-        if fmt in (1, 3, 4, 5, 14):
-            if fmt == 4:
-                img = Image.frombytes("RGBA", (w, h), raw[: w * h * 4])
-            elif fmt == 3:
-                img = Image.frombytes("RGB", (w, h), raw[: w * h * 3]).convert("RGBA")
-            elif fmt == 5:
-                im = Image.frombytes("RGBA", (w, h), raw[: w * h * 4])
-                a, r, g, b = im.split()
-                img = Image.merge("RGBA", (r, g, b, a))
-            elif fmt == 14:
-                im = Image.frombytes("RGBA", (w, h), raw[: w * h * 4])
-                b, g, r, a = im.split()
-                img = Image.merge("RGBA", (r, g, b, a))
-            else:
-                img = Image.frombytes("L", (w, h), raw[: w * h]).convert("RGBA")
-            img = img.transpose(Image.FLIP_TOP_BOTTOM)
-            STATE["img_cache"][pid_key] = img
-            return img
+        # Tier 2-4: Universal 4-Tier Decoder (Python t2d -> APK libt2d_sf2.so -> APK libsf2_texdec.so -> Pure Python -> astcenc -> Termux Bridge!)
+        if TEX_UNI is not None:
+            try:
+                img = TEX_UNI.decode_universal(raw, w, h, fmt)
+                if img is not None:
+                    STATE["img_cache"][pid_key] = img
+                    return img
+            except Exception as e2:
+                native_err = f"{native_err} | uni: {e2}"
 
+        # Legacy fallback
         try:
             img = _decode_with_texture2ddecoder(raw, w, h, fmt)
             if img is not None:
                 STATE["img_cache"][pid_key] = img
                 return img
-        except Exception as e2:
-            native_err = f"{native_err} | t2d: {e2}"
+        except Exception as e3:
+            native_err = f"{native_err} | t2d: {e3}"
 
-        if fmt in ASTC_FORMATS:
-            bx, by = ASTC_FORMATS[fmt]
-            blocks_x = (w + bx - 1) // bx
-            blocks_y = (h + by - 1) // by
-            astc_payload = raw[: blocks_x * blocks_y * 16]
-            astcenc_bin = shutil.which("astcenc")
-            if astcenc_bin:
-                header = struct.pack(
-                    "<IBBB3s3s3s",
-                    0x5CA1AB13, bx, by, 1,
-                    w.to_bytes(3, "little"), h.to_bytes(3, "little"), (1).to_bytes(3, "little"),
-                )
-                with tempfile.TemporaryDirectory() as tmpdir:
-                    in_astc = os.path.join(tmpdir, "tex.astc")
-                    out_tga = os.path.join(tmpdir, "tex.tga")
-                    with open(in_astc, "wb") as f:
-                        f.write(header + astc_payload)
-                    subprocess.run(
-                        [astcenc_bin, "-ds", in_astc, out_tga, "-silent"],
-                        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                    )
-                    img = Image.open(out_tga).convert("RGBA").transpose(Image.FLIP_TOP_BOTTOM)
-                    STATE["img_cache"][pid_key] = img
-                    return img
-
-        raise RuntimeError(f"Fmt {fmt} ({w}x{h}): {native_err}")
+        fname = TEX_UNI.get_format_name(fmt) if TEX_UNI else f"Fmt {fmt}"
+        raise RuntimeError(f"{fname} ({w}x{h}): {native_err}")
 
 
 def decode_object_image(obj):
@@ -1002,21 +1009,39 @@ def convert_audio_to_fsb5(raw_bytes: bytes, filename: str, audio_mode: str = "au
         return build_fsb5_pcm16_from_wav(raw_bytes, target_rate=t_rate, target_channels=t_ch)
 
     ffmpeg_bin = shutil.which("ffmpeg")
-    if not ffmpeg_bin:
+    wav_bytes = None
+    if ffmpeg_bin:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            in_p = os.path.join(tmpdir, "in" + (ext or ".audio"))
+            out_p = os.path.join(tmpdir, "out.wav")
+            with open(in_p, "wb") as f:
+                f.write(raw_bytes)
+            subprocess.run(
+                [ffmpeg_bin, "-y", "-i", in_p, "-acodec", "pcm_s16le", "-ar", str(t_rate), "-ac", str(t_ch), out_p],
+                check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+            with open(out_p, "rb") as f:
+                wav_bytes = f.read()
+    else:
+        # Hybrid Termux Audio Bridge fallback (http://127.0.0.1:8090/bridge/audio_decode)
+        try:
+            payload = json.dumps({
+                "raw_b64": base64.b64encode(raw_bytes).decode("ascii"),
+                "ext": ext or ".audio", "rate": t_rate, "channels": t_ch,
+            }).encode("utf-8")
+            req = urllib.request.Request(
+                "http://127.0.0.1:8090/bridge/audio_decode",
+                data=payload, headers={"Content-Type": "application/json"}, method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                if resp.status == 200:
+                    wav_bytes = resp.read()
+        except Exception:
+            wav_bytes = None
+    if not wav_bytes:
         raise RuntimeError(
-            f"{ext or 'Audio'} file ko decode karne ke liye Termux mein chalayein: pkg install ffmpeg -y (ya compatible SF2 .ogg / .wav select karein)"
+            f"{ext or 'Audio'} decode karne ke liye 'Libraries & Backups' tab se Termux FFmpeg (1-Click) install/start karein — ya seedha .ogg / .wav select karein!"
         )
-    with tempfile.TemporaryDirectory() as tmpdir:
-        in_p = os.path.join(tmpdir, "in" + (ext or ".audio"))
-        out_p = os.path.join(tmpdir, "out.wav")
-        with open(in_p, "wb") as f:
-            f.write(raw_bytes)
-        subprocess.run(
-            [ffmpeg_bin, "-y", "-i", in_p, "-acodec", "pcm_s16le", "-ar", str(t_rate), "-ac", str(t_ch), out_p],
-            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        )
-        with open(out_p, "rb") as f:
-            wav_bytes = f.read()
     if use_adpcm:
         return build_fsb5_imaadpcm_from_wav(wav_bytes)
     return build_fsb5_pcm16_from_wav(wav_bytes)
@@ -1964,17 +1989,17 @@ HTML_PAGE = r"""<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta id="vpMeta" name="viewport" content="width=device-width, initial-scale=1.0">
+<meta id="vpMeta" name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <script>
 (function(){
   var m = localStorage.getItem('sf2_view_mode') || 'desktop';
   if (m === 'desktop') {
-    document.getElementById('vpMeta').setAttribute('content', 'width=1024');
+    document.getElementById('vpMeta').setAttribute('content', 'width=1024, maximum-scale=1.0, user-scalable=no');
     document.documentElement.classList.add('desktop-mode');
   }
 })();
 </script>
-<title>SF2 All-in-One Studio V3 Pro — by Roshan X</title>
+<title>SF2 Asset Bundle Studio Pro v4.0 — by Roshan X</title>
 <style>
   :root {
     --bg: #090d16; --surface: #111827; --surface-2: #161f33; --border: #243047;
@@ -2138,14 +2163,17 @@ HTML_PAGE = r"""<!DOCTYPE html>
 
 <header>
   <div class="brand">
-    <div class="logo-dot">SF2</div>
+    <div class="logo-dot" style="background:linear-gradient(135deg,#0284c7,#06b6d4); box-shadow:0 4px 14px rgba(6,182,212,0.35);">UAB</div>
     <div>
-      <h1>SF2 All-in-One Studio <span style="color:#fbbf24; font-size:12px;">V3.2 Pro</span></h1>
-      <div style="font-size:10.5px; color:#94a3b8; margin-top:1px;">by <strong style="color:#38bdf8;">Roshan X</strong> <span style="opacity:0.7;">• Bundle + Vorbis + 3D MDL</span></div>
+      <h1>SF2 Bundle Studio <span style="color:#38bdf8; font-size:12px;">v4.1 Pro</span></h1>
+      <div style="font-size:10.5px; color:#94a3b8; margin-top:1px;">by <strong style="color:#38bdf8;">Roshan X</strong> <span style="opacity:0.75;">• Universal TexDec • FSB5 Vorbis &amp; SOUNDS_JUNE</span></div>
     </div>
-    <span class="badge">FSB5 Vorbis • LZ4</span>
+    <button class="badge" id="libStatusPill" style="cursor:pointer;" onclick="switchTab('libs', document.getElementById('tabBtn-libs'))">Libs: Checking...</button>
   </div>
   <div class="hdr-actions">
+    <label style="display:inline-flex; align-items:center; gap:4px; font-size:11px; color:#94a3b8; background:#0f172a; border:1px solid #243047; padding:5px 8px; border-radius:7px;" title="Overwrite se pehle original bundle ka .bak backup banaye">
+      <input type="checkbox" id="autoBakChk" checked style="margin:0;"> Auto .bak
+    </label>
     <button class="btn warn" id="viewModeBtn" onclick="toggleViewMode()" title="Switch between PC Desktop View and Mobile View">PC View</button>
     <label class="btn sec">Open Bundle<input type="file" id="filePicker" hidden></label>
     <button class="btn blue" id="extractAllBtn" disabled onclick="extractAllBundle()">Extract All</button>
@@ -2162,14 +2190,21 @@ HTML_PAGE = r"""<!DOCTYPE html>
   <button class="btn blue" onclick="loadFromPath()">Load Path</button>
   <button class="btn sec" onclick="refreshBundleList()" title="Refresh folder list">&#8635;</button>
 </div>
-<div id="status">Ready V3 Pro — Direct FSB5 Vorbis (169 profiles) + 3D Model Editor integrated!</div>
+<div id="status">Ready v4.1 Pro — Universal Texture Decoder (RGB/RGBA/RGB565/ETC1/ETC2/ASTC/DXT) + FSB5 Vorbis &amp; SOUNDS_JUNE Audio!</div>
+<div id="missingLibBanner" style="display:none; padding:8px 14px; background:#1e1b11; border-bottom:1px solid #f59e0b; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; font-size:12px;">
+  <span id="missingLibText" style="color:#fde68a;">Termux mein optional libraries/helper check kar sakte hain.</span>
+  <div style="display:flex; gap:6px; flex-wrap:wrap;">
+    <button class="btn warn" onclick="runAllInOneInTermux()">&#9654; Run in Termux (1-Click)</button>
+    <button class="btn blue" onclick="copyAllInOneCmd()">&#128203; Copy Command</button>
+    <button class="btn sec" onclick="dismissMissingLibBanner()">Skip</button>
+  </div>
+</div>
 
 <div class="tabs">
   <div class="tab active" id="tabBtn-gallery" onclick="switchTab('gallery', this)">Textures Gallery</div>
   <div class="tab" id="tabBtn-all" onclick="switchTab('all', this)">All Assets</div>
   <div class="tab" id="tabBtn-create" onclick="switchTab('create', this)">+ Create New Bundle</div>
-  <div class="tab mdl-tab" id="tabBtn-mdl" onclick="switchTab('mdl', this)">&#9733; 3D Model Editor</div>
-  <a href="/mdl" target="_blank" style="margin-left:auto; font-size:11px; color:#94a3b8; text-decoration:none; padding:6px 8px; white-space:nowrap;">Full-Screen 3D &#8599;</a>
+  <div class="tab" id="tabBtn-libs" onclick="switchTab('libs', this); refreshHybridLibsAndBackups();">&#9881; Libraries &amp; Backups</div>
 </div>
 
 <div id="tab-gallery" class="view active">
@@ -2193,6 +2228,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
     </select>
     <button class="btn" onclick="toggleQuickPanel('addAssetBox')">+ Add Asset</button>
     <button class="btn warn" onclick="toggleQuickPanel('batchRepBox')">Batch Replace</button>
+    <button class="btn purple" onclick="toggleQuickPanel('mdlXmlBox'); refreshMdlXmlList();">Quick MDL XML</button>
   </div>
   <div id="addAssetBox" style="display:none; padding:10px 14px; background:#0d1424; border-bottom:1px solid #243047;">
     <div style="font-size:12px; font-weight:700; color:#34d399; margin-bottom:6px;">+ Add New Asset Directly Into Loaded Bundle</div>
@@ -2227,6 +2263,16 @@ HTML_PAGE = r"""<!DOCTYPE html>
         <option value="force_pcm_mono">Aud: PCM16 Mono</option>
       </select>
       <button class="btn warn" onclick="runBatchReplace()">Run Batch Replace</button>
+    </div>
+  </div>
+  <div id="mdlXmlBox" style="display:none; padding:10px 14px; background:#120f24; border-bottom:1px solid #4c1d95;">
+    <div style="font-size:12px; font-weight:700; color:#d8b4fe; margin-bottom:6px;">Quick Inject / Replace Custom Armor XML (from SF2 MDL Studio Pro -> /sdcard/SF2/)</div>
+    <div class="row" style="margin-bottom:0;">
+      <select id="mdlXmlSel" style="flex:1.5; min-width:170px;"><option value="">Loading /sdcard/SF2/*.xml...</option></select>
+      <input type="text" id="mdlXmlNameInp" placeholder="Asset Name (auto)" style="width:140px;">
+      <input type="text" id="mdlXmlPathInp" value="gamedata/models/" placeholder="gamedata/models/..." style="flex:1; min-width:140px;">
+      <button class="btn purple" onclick="injectSelectedMdlXml()">Inject / Replace XML</button>
+      <button class="btn sec" onclick="refreshMdlXmlList()">&#8635;</button>
     </div>
   </div>
   <div class="split">
@@ -2397,15 +2443,54 @@ HTML_PAGE = r"""<!DOCTYPE html>
   </div>
 </div>
 
-<!-- INTEGRATED 3D MODEL EDITOR TAB (Lazy-loaded iframe on /mdl) -->
-<div id="tab-mdl" class="view">
-  <div id="mdlFrameWrap">
-    <iframe id="mdlFrame" data-src="/mdl" src="about:blank"></iframe>
+<!-- v4.0 HYBRID LIBRARIES, TERMUX 1-CLICK INSTALLER & AUTO-BACKUP MANAGER -->
+<div id="tab-libs" class="view">
+  <div class="box">
+    <div class="sec-card" style="border-color:#0ea5e9;">
+      <h4 class="sec-title">
+        <span style="color:#38bdf8;">1. Built-in APK Engine (No Termux Needed)</span>
+        <button class="btn sec" style="padding:4px 8px; font-size:11px;" onclick="refreshHybridLibsAndBackups()">&#8635; Scan Now</button>
+      </h4>
+      <div id="apkLibsGrid" style="display:grid; grid-template-columns:repeat(auto-fill,minmax(220px,1fr)); gap:8px;"></div>
+    </div>
+
+    <div class="sec-card" style="border-color:#f59e0b;">
+      <h4 class="sec-title">
+        <span style="color:#fbbf24;">2. Termux Hybrid Bridge (Optional Extra Libraries)</span>
+        <span id="termuxBridgeBadge" class="badge">Checking...</span>
+      </h4>
+      <p style="font-size:11.5px; color:#94a3b8; margin:0 0 8px 0;">
+        95% kaam (Bundles, RGB/RGBA/RGB565/ETC/ASTC Textures, Fonts, .ogg/.wav FSB5 &amp; SOUNDS_JUNE) seedha APK ke andar chalta hai. Sirf MP3/M4A FFmpeg decode ya extra ASTC encoding ke liye Termux Bridge use hota hai.
+      </p>
+      <div id="termuxLibsGrid" style="display:grid; grid-template-columns:repeat(auto-fill,minmax(220px,1fr)); gap:8px; margin-bottom:10px;"></div>
+      <div style="background:#070b13; border:1px solid #1e293b; border-radius:7px; padding:8px; margin-bottom:8px;">
+        <div style="font-size:11px; color:#38bdf8; font-weight:700; margin-bottom:4px;">One-Shot Termux Command (Auto-Check + Install Missing + Start Helper):</div>
+        <code id="termuxCmdPreview" style="display:block; font-size:11px; color:#e2e8f0; word-break:break-all; user-select:all; line-height:1.45;">Loading command...</code>
+      </div>
+      <div class="row" style="margin-bottom:6px;">
+        <button class="btn warn" id="btnTermuxInstallAll" onclick="runAllInOneInTermux()">&#9654; Run in Termux (1-Click)</button>
+        <button class="btn blue" onclick="copyAllInOneCmd()">&#128203; Copy Command</button>
+        <button class="btn sec" onclick="triggerOneClickTermuxInstall()">Install Missing Only</button>
+        <button class="btn sec" onclick="startTermuxHelperOneClick()">Start Helper Only</button>
+      </div>
+      <pre id="termuxInstallLog" style="display:none; background:#070b13; color:#34d399; border:1px solid #1e293b; border-radius:7px; padding:8px; font-size:11px; max-height:160px; overflow-y:auto; white-space:pre-wrap; margin:6px 0 0 0;"></pre>
+    </div>
+
+    <div class="sec-card" style="border-color:#10b981;">
+      <h4 class="sec-title">
+        <span style="color:#34d399;">3. Auto Bundle &amp; Audio Backups (.bak Restore)</span>
+        <button class="btn sec" style="padding:4px 8px; font-size:11px;" onclick="refreshHybridLibsAndBackups()">&#8635; Refresh</button>
+      </h4>
+      <p style="font-size:11.5px; color:#94a3b8; margin:0 0 8px 0;">
+        Jab bhi aap kisi existing bundle (jaise <code>SOUNDS_JUNE</code>, <code>music</code>, <code>textures</code>) par Save karte hain, uska original backup <code>/sdcard/SF2/.backups/</code> mein safe ho jata hai.
+      </p>
+      <div id="backupsList" style="max-height:240px; overflow-y:auto;"></div>
+    </div>
   </div>
 </div>
 
 <footer style="text-align:center; padding:10px 14px; font-size:11px; color:#64748b; border-top:1px solid #1e293b; margin-top:auto;">
-  SF2 All-in-One Studio V3 Pro • Created by <strong style="color:#38bdf8;">Roshan X</strong> <span style="opacity:0.75;">| Bundle CE + FSB5 Vorbis + 3D Model Editor</span>
+  SF2 Asset Bundle Studio Pro v4.0 • Created by <strong style="color:#38bdf8;">Roshan X</strong> <span style="opacity:0.75;">| Universal TexDec + FSB5 Vorbis &amp; SOUNDS_JUNE + Hybrid Termux Bridge</span>
 </footer>
 
 <script>
@@ -2767,7 +2852,8 @@ async function saveToSdcard() {
   const chosen = prompt('Save filename (Workspace folder mein):', 'edited_' + STATE_NAME);
   if (!chosen || !chosen.trim()) return;
   setStatus('Saving ' + chosen.trim() + ' ...');
-  const res = await fetch('/api/save_sd?fname=' + encodeURIComponent(chosen.trim().replace(/^\/+/, '')));
+  const doBak = (document.getElementById('autoBakChk')?.checked !== false) ? '1' : '0';
+  const res = await fetch('/api/save_sd?fname=' + encodeURIComponent(chosen.trim().replace(/^\/+/, '')) + '&backup=' + doBak);
   const data = await res.json();
   setStatus(data.status || data.error || 'Saved!');
   refreshBundleList();
@@ -3213,10 +3299,379 @@ syncViewModeBtn();
 refreshBundleList();
 loadMajaRefStatus();
 </script>
+
+<script>
+
+// ==============================================================================
+// v4.0 HYBRID LIBRARIES, 1-CLICK TERMUX INSTALLER, BACKUPS & QUICK MDL XML
+// ==============================================================================
+let LAST_HYBRID_STATUS = null;
+
+async function refreshHybridLibsAndBackups(showBannerIfMissing = false) {
+  try {
+    const [rLib, rBak] = await Promise.all([fetch('/api/hybrid_status'), fetch('/api/backups')]);
+    const st = await rLib.json();
+    const bk = await rBak.json();
+    LAST_HYBRID_STATUS = st;
+
+    const pill = document.getElementById('libStatusPill');
+    const missCount = (st.missing || []).length;
+    if (pill) {
+      pill.textContent = st.termux_connected
+        ? (missCount ? `Termux: ${missCount} Missing` : 'All Libs Ready')
+        : 'APK Ready • Termux Opt.';
+      pill.style.borderColor = missCount ? 'rgba(245,158,11,0.55)' : 'rgba(16,185,129,0.55)';
+      pill.style.color = missCount ? '#fbbf24' : '#34d399';
+    }
+
+    const apkGrid = document.getElementById('apkLibsGrid');
+    if (apkGrid) {
+      apkGrid.innerHTML = (st.apk_libs || []).map(x => `
+        <div style="background:#0b1220; border:1px solid ${x.ok ? '#14532d' : '#7f1d1d'}; border-radius:8px; padding:8px 10px;">
+          <div style="display:flex; justify-content:space-between; font-size:12px; font-weight:700;">
+            <span>${escapeHtml(x.label)}</span>
+            <span style="color:${x.ok ? '#34d399' : '#f87171'};">${x.ok ? 'OK' : 'Missing'}</span>
+          </div>
+          <div style="font-size:10.5px; color:#94a3b8; margin-top:3px;">${escapeHtml(x.desc)}</div>
+        </div>`).join('');
+    }
+
+    const tBadge = document.getElementById('termuxBridgeBadge');
+    if (tBadge) {
+      tBadge.textContent = st.termux_connected ? 'Termux Bridge: Connected' : 'Termux Helper: Standby';
+      tBadge.style.color = st.termux_connected ? '#34d399' : '#fbbf24';
+    }
+
+    const tGrid = document.getElementById('termuxLibsGrid');
+    if (tGrid) {
+      tGrid.innerHTML = (st.termux_items || []).map(x => `
+        <div style="background:#0b1220; border:1px solid ${x.installed ? '#14532d' : '#78350f'}; border-radius:8px; padding:8px 10px;">
+          <div style="display:flex; justify-content:space-between; font-size:12px; font-weight:700;">
+            <span>${escapeHtml(x.label)}</span>
+            <span style="color:${x.installed ? '#34d399' : '#fbbf24'};">${x.installed ? 'Installed' : 'Optional'}</span>
+          </div>
+          <div style="font-size:10.5px; color:#94a3b8; margin-top:3px;">${escapeHtml(x.desc)}</div>
+        </div>`).join('');
+    }
+
+    const cmdBox = document.getElementById('termuxCmdPreview');
+    if (cmdBox && st.allinone_cmd) cmdBox.textContent = st.allinone_cmd;
+
+    // Show non-blocking 1-click prompt if optional Termux libs missing & user hasn't skipped
+    const banner = document.getElementById('missingLibBanner');
+    if (showBannerIfMissing && banner && missCount > 0 && !sessionStorage.getItem('sf2_skip_lib_prompt')) {
+      const mNames = (st.termux_items || []).filter(x => !x.installed).map(x => x.label).join(', ');
+      document.getElementById('missingLibText').textContent =
+        `Termux mein optional libraries missing hain (${mNames}). Kya aap 1-Click se install karna chahte hain?`;
+      banner.style.display = 'flex';
+    }
+
+    const bList = document.getElementById('backupsList');
+    if (bList) {
+      const arr = bk.backups || [];
+      if (!arr.length) {
+        bList.innerHTML = '<div style="font-size:11.5px; color:#64748b;">Abhi koi .bak backup nahi hai — Save Bundle dabane par original bundle auto-backup ho jayega.</div>';
+      } else {
+        bList.innerHTML = arr.map(b => `
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding:6px 8px; background:#0b1220; border:1px solid #1e293b; border-radius:7px; margin-bottom:5px;">
+            <div style="min-width:0;">
+              <div style="font-size:12px; font-weight:700; color:#e2e8f0; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(b.file)}</div>
+              <div style="font-size:10.5px; color:#94a3b8;">Original: ${escapeHtml(b.orig_name)} • ${escapeHtml(b.size)}</div>
+            </div>
+            <button class="btn warn" style="padding:4px 9px; font-size:11px;" onclick="restoreBackupFile('${escapeHtml(b.file)}')">Restore</button>
+          </div>`).join('');
+      }
+    }
+  } catch (e) {}
+}
+
+function dismissMissingLibBanner() {
+  sessionStorage.setItem('sf2_skip_lib_prompt', '1');
+  const b = document.getElementById('missingLibBanner');
+  if (b) b.style.display = 'none';
+}
+
+async function triggerOneClickTermuxInstall() {
+  dismissMissingLibBanner();
+  switchTab('libs', document.getElementById('tabBtn-libs'));
+  const logEl = document.getElementById('termuxInstallLog');
+  if (logEl) { logEl.style.display = 'block'; logEl.textContent = 'Checking Termux Bridge...\n'; }
+  const pkgs = (LAST_HYBRID_STATUS && LAST_HYBRID_STATUS.missing) ? LAST_HYBRID_STATUS.missing : ['ffmpeg'];
+  const res = await fetch('/api/termux_install', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ packages: pkgs }),
+  });
+  const data = await res.json();
+  if (data.via === 'helper') {
+    setStatus('Termux Helper ke zariye libraries install ho rahi hain...');
+    pollTermuxInstallLogs();
+  } else {
+    const cmd = data.install_cmd || 'pkg install -y ffmpeg';
+    if (window.AndroidTermux && typeof window.AndroidTermux.runCommand === 'function') {
+      const ok = window.AndroidTermux.runCommand(cmd);
+      if (logEl) {
+        logEl.textContent = ok
+          ? `Termux mein command bhej di gayi hai:\n$ ${cmd}\n\nInstall hone ke baad "Scan Now" dabayein.`
+          : `Termux RUN_COMMAND blocked hai (Termux mein ~/.termux/termux.properties mein allow-external-apps=true set karein).\nCommand clipboard par copy ho gaya hai:\n$ ${cmd}`;
+      }
+      setStatus(ok ? 'Termux mein 1-Click install command chala di gayi!' : 'Command copied! Termux kholkar paste karein.');
+    } else {
+      copyTextSafe(cmd);
+      if (logEl) logEl.textContent = `Termux mein ye command paste karein:\n$ ${cmd}`;
+      setStatus('Install command copied to clipboard!');
+    }
+  }
+}
+
+function startTermuxHelperOneClick() {
+  const cmd = (LAST_HYBRID_STATUS && LAST_HYBRID_STATUS.helper_start_cmd) || 'python /sdcard/SF2/.sf2_bundle_studio/sf2_termux_helper.py';
+  if (window.AndroidTermux && typeof window.AndroidTermux.runCommand === 'function') {
+    const ok = window.AndroidTermux.runCommand(cmd);
+    setStatus(ok ? 'Termux Helper start command bhej di gayi!' : 'Helper command clipboard par copy ho gaya — Termux mein paste karein.');
+  } else {
+    copyTextSafe(cmd);
+    setStatus('Helper command copied! Termux mein paste karke chalayein.');
+  }
+  setTimeout(() => refreshHybridLibsAndBackups(false), 3000);
+}
+
+
+function runAllInOneInTermux() {
+  dismissMissingLibBanner();
+  switchTab('libs', document.getElementById('tabBtn-libs'));
+  const cmd = (LAST_HYBRID_STATUS && LAST_HYBRID_STATUS.allinone_cmd)
+    || "python /sdcard/SF2/.sf2_bundle_studio/sf2_termux_helper.py";
+  const logEl = document.getElementById('termuxInstallLog');
+  if (LAST_HYBRID_STATUS && LAST_HYBRID_STATUS.termux_connected && (LAST_HYBRID_STATUS.missing || []).length) {
+    triggerOneClickTermuxInstall();
+    return;
+  }
+  if (window.AndroidTermux && typeof window.AndroidTermux.runCommand === 'function') {
+    const ok = window.AndroidTermux.runCommand(cmd);
+    if (logEl) {
+      logEl.style.display = 'block';
+      logEl.textContent = ok
+        ? `Termux mein command seedha chala di gayi hai!\n$ ${cmd}\n\nFinish hote hi "Scan Now" dabayein.`
+        : `Termux ne direct launch block kiya hai — command copy ho gayi hai! Bas Termux kholkar paste karein (ek baar chalane par auto-enable ho jayega):\n$ ${cmd}`;
+    }
+    setStatus(ok ? 'Termux mein 1-Click command run ho gayi!' : 'Command copied! Termux mein paste karke Enter dabayein.');
+  } else {
+    copyTextSafe(cmd);
+    if (logEl) { logEl.style.display = 'block'; logEl.textContent = `Command copied! Termux mein paste karein:\n$ ${cmd}`; }
+    setStatus('Command copied! Termux mein paste karke chalayein.');
+  }
+  setTimeout(() => refreshHybridLibsAndBackups(false), 4000);
+}
+
+function copyAllInOneCmd() {
+  const cmd = (LAST_HYBRID_STATUS && LAST_HYBRID_STATUS.allinone_cmd)
+    || "python /sdcard/SF2/.sf2_bundle_studio/sf2_termux_helper.py";
+  copyTextSafe(cmd);
+  const logEl = document.getElementById('termuxInstallLog');
+  if (logEl) { logEl.style.display = 'block'; logEl.textContent = `Copied! Termux mein paste karein:\n$ ${cmd}`; }
+  setStatus('One-Shot Termux command copied! Termux mein paste karke chalayein.');
+}
+
+function copyTermuxInstallCmd() {
+  const cmd = (LAST_HYBRID_STATUS && LAST_HYBRID_STATUS.install_cmd) || 'pkg install -y ffmpeg';
+  copyTextSafe(cmd);
+  setStatus('Copied: ' + cmd);
+}
+
+function copyTextSafe(txt) {
+  if (window.AndroidTermux && typeof window.AndroidTermux.copyText === 'function') {
+    window.AndroidTermux.copyText(txt);
+  } else if (navigator.clipboard) {
+    navigator.clipboard.writeText(txt).catch(() => {});
+  }
+}
+
+async function pollTermuxInstallLogs() {
+  const logEl = document.getElementById('termuxInstallLog');
+  for (let i = 0; i < 120; i++) {
+    await new Promise(r => setTimeout(r, 1200));
+    try {
+      const r = await fetch('/api/termux_install_status');
+      const d = await r.json();
+      if (logEl) {
+        logEl.textContent = (d.logs || []).join('\n') || 'Installing...';
+        logEl.scrollTop = logEl.scrollHeight;
+      }
+      if (!d.running && d.done) {
+        setStatus('Termux library installation complete!');
+        refreshHybridLibsAndBackups(false);
+        return;
+      }
+    } catch (e) { break; }
+  }
+}
+
+async function restoreBackupFile(bakName) {
+  if (!confirm(`Kya aap "${bakName}" ko original file par restore karna chahte hain?`)) return;
+  const res = await fetch('/api/restore_backup', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ file: bakName }),
+  });
+  const d = await res.json();
+  setStatus(d.status || d.error || 'Restored!');
+  refreshBundleList();
+}
+
+async function refreshMdlXmlList() {
+  const sel = document.getElementById('mdlXmlSel');
+  if (!sel) return;
+  const res = await fetch('/api/list_mdl_xmls');
+  const d = await res.json();
+  const files = d.files || [];
+  if (!files.length) {
+    sel.innerHTML = '<option value="">/sdcard/SF2/ mein koi .xml nahi mila</option>';
+    return;
+  }
+  sel.innerHTML = files.map(f => `<option value="${escapeHtml(f.path)}" data-stem="${escapeHtml(f.stem)}">${escapeHtml(f.name)} (${escapeHtml(f.size)})</option>`).join('');
+  sel.onchange = () => {
+    const opt = sel.options[sel.selectedIndex];
+    const st = opt?.dataset?.stem || '';
+    if (st) {
+      document.getElementById('mdlXmlNameInp').value = st;
+      document.getElementById('mdlXmlPathInp').value = 'gamedata/models/' + st;
+    }
+  };
+  sel.onchange();
+}
+
+async function injectSelectedMdlXml() {
+  const sel = document.getElementById('mdlXmlSel');
+  if (!sel || !sel.value) return setStatus('Pehle koi .xml file chunein!');
+  const res = await fetch('/api/inject_mdl_xml', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      xml_path: sel.value,
+      asset_name: document.getElementById('mdlXmlNameInp')?.value || '',
+      container_path: document.getElementById('mdlXmlPathInp')?.value || '',
+    }),
+  });
+  const d = await res.json();
+  if (d.items) { ITEMS = d.items; renderAll(); renderGallery(); }
+  setStatus(d.status || d.error || 'Done!');
+}
+
+setTimeout(() => refreshHybridLibsAndBackups(true), 700);
+
+</script>
+<script>
+(function(){
+  function resetVpZoom(){
+    var vp = document.getElementById('vpMeta');
+    if(!vp) return;
+    var isDesk = document.documentElement.classList.contains('desktop-mode');
+    vp.setAttribute('content', isDesk ? 'width=1024, maximum-scale=1.0, user-scalable=no' : 'width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no');
+  }
+  document.addEventListener('focusout', function(e){
+    if(e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT')){
+      setTimeout(resetVpZoom, 60);
+    }
+  });
+})();
+</script>
 </body>
 </html>
 """
 
+
+
+
+def _create_auto_backup(target_path: str):
+    """Automatically backs up existing bundle (including SOUNDS_JUNE / music / textures) before overwrite."""
+    try:
+        if not target_path or not os.path.isfile(target_path):
+            return None
+        bdir = os.path.join(BASE_DIR, ".backups")
+        os.makedirs(bdir, exist_ok=True)
+        base = os.path.basename(target_path)
+        ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+        bak_path = os.path.join(bdir, f"{base}.{ts}.bak")
+        shutil.copy2(target_path, bak_path)
+        # Keep latest 20 backups per bundle so storage stays clean
+        same = sorted(
+            [os.path.join(bdir, f) for f in os.listdir(bdir) if f.startswith(base + ".") and f.endswith(".bak")]
+        )
+        for old_f in same[:-20]:
+            try:
+                os.remove(old_f)
+            except Exception:
+                pass
+        return bak_path
+    except Exception:
+        return None
+
+
+def _list_backups():
+    bdir = os.path.join(BASE_DIR, ".backups")
+    out = []
+    if os.path.isdir(bdir):
+        for fn in sorted(os.listdir(bdir), reverse=True):
+            fp = os.path.join(bdir, fn)
+            if not os.path.isfile(fp) or not fn.endswith(".bak"):
+                continue
+            sz = os.path.getsize(fp)
+            sz_str = f"{sz / (1024*1024):.2f} MB" if sz >= 1024 * 1024 else f"{sz / 1024:.1f} KB"
+            # Original filename before .YYYYMMDD_HHMMSS.bak
+            parts = fn[:-4].rsplit(".", 1)
+            orig_name = parts[0] if len(parts) == 2 else fn[:-4]
+            out.append({"file": fn, "orig_name": orig_name, "size": sz_str, "path": fp})
+    return out
+
+
+def _get_hybrid_status():
+    tex_st = TEX_UNI.get_decoder_status() if TEX_UNI else {}
+    apk_libs = [
+        {"id": "UnityPy", "label": "UnityPy Engine", "ok": UnityPy is not None, "where": "Built-in APK", "desc": "AssetBundle Reader & Packer"},
+        {"id": "pillow", "label": "Pillow (PNG/RGB)", "ok": Image is not None, "where": "Built-in APK", "desc": "RGB24/RGBA32/RGB565/PNG Engine"},
+        {"id": "fonttools", "label": "fontTools", "ok": importlib.util.find_spec("fontTools") is not None, "where": "Built-in APK", "desc": "MAJA_LOVE Font Auto-Scaler"},
+        {"id": "lz4", "label": "LZ4 Compressor", "ok": importlib.util.find_spec("lz4") is not None or "lz4" in sys.modules, "where": "Built-in APK", "desc": "SF2 Fast LZ4 Bundle Packing"},
+        {"id": "tex_native", "label": "Native TexDec (C++)", "ok": bool(tex_st.get("native_sf2_texdec") or tex_st.get("native_t2d_so") or tex_st.get("python_texture2ddecoder")), "where": "Built-in APK", "desc": "ASTC / ETC1 / ETC2 / DXT / RGB565"},
+        {"id": "fsb5_audio", "label": "FSB5 Vorbis + SOUNDS_JUNE", "ok": True, "where": "Built-in APK", "desc": f"169 Vorbis Profiles + IMA-ADPCM + PCM16"},
+    ]
+    termux_connected = False
+    termux_items = [
+        {"id": "ffmpeg", "label": "FFmpeg", "installed": shutil.which("ffmpeg") is not None, "desc": "MP3 / M4A / FLAC Audio Decoder", "termux_pkg": "ffmpeg", "pip": None},
+        {"id": "texture2ddecoder", "label": "texture2ddecoder", "installed": bool(tex_st.get("python_texture2ddecoder")), "desc": "Extra Crunch / PVRTC / ASTC Fallback", "termux_pkg": None, "pip": "texture2ddecoder"},
+        {"id": "astc_encoder", "label": "astc-encoder-py", "installed": importlib.util.find_spec("astc_encoder") is not None, "desc": "Fast ASTC 4x4 / 6x6 Encoder", "termux_pkg": None, "pip": "astc-encoder-py"},
+        {"id": "astcenc", "label": "astcenc CLI", "installed": bool(tex_st.get("astcenc_cli")), "desc": "ARM ASTC CLI Tool", "termux_pkg": "astc-encoder", "pip": None},
+    ]
+    try:
+        with urllib.request.urlopen("http://127.0.0.1:8090/bridge/status", timeout=1.2) as r:
+            if r.status == 200:
+                bdata = json.loads(r.read().decode("utf-8"))
+                termux_connected = True
+                termux_items = bdata.get("items", termux_items)
+    except Exception:
+        pass
+    missing = [it["id"] for it in termux_items if not it.get("installed")]
+    cmd_parts = []
+    t_pkgs = [it["termux_pkg"] for it in termux_items if not it.get("installed") and it.get("termux_pkg")]
+    p_pkgs = [it["pip"] for it in termux_items if not it.get("installed") and it.get("pip")]
+    if t_pkgs:
+        cmd_parts.append("pkg install -y " + " ".join(t_pkgs))
+    if p_pkgs:
+        cmd_parts.append("pip install --prefer-binary " + " ".join(p_pkgs))
+    install_cmd = " && ".join(cmd_parts) if cmd_parts else "echo 'All libraries installed!'"
+    helper_cmd = "python /sdcard/SF2/.sf2_bundle_studio/sf2_termux_helper.py"
+    setup_cmd = (
+        "mkdir -p ~/.termux && "
+        "(grep -q 'allow-external-apps=true' ~/.termux/termux.properties 2>/dev/null || echo 'allow-external-apps=true' >> ~/.termux/termux.properties) && "
+        + (install_cmd + " && " if missing else "")
+        + helper_cmd
+    )
+    return {
+        "apk_libs": apk_libs,
+        "termux_connected": termux_connected,
+        "termux_items": termux_items,
+        "missing": missing,
+        "install_cmd": install_cmd,
+        "helper_start_cmd": helper_cmd,
+        "allinone_cmd": setup_cmd,
+    }
 
 
 def handle_get(handler, parsed, qs):
@@ -3445,12 +3900,38 @@ def handle_get(handler, parsed, qs):
         if not env:
             return handler.send_json({"error": "No bundle loaded"}, 400)
         fname_save = qs.get("fname", [""])[0].strip()
+        do_bak = qs.get("backup", ["1"])[0] != "0"
         out_path = os.path.join(BASE_DIR, os.path.basename(fname_save)) if fname_save else qs.get("out_path", [os.path.join(BASE_DIR, "edited_bundle.unity3d")])[0]
         os.makedirs(os.path.dirname(out_path), exist_ok=True)
+        bak_path = _create_auto_backup(out_path) if do_bak else None
         packed = env.file.save(packer="lz4")
         with open(out_path, "wb") as f:
             f.write(packed)
-        handler.send_json({"status": f"Saved ({len(packed)} bytes) to {out_path}"})
+        bak_note = f" | Backup: {os.path.basename(bak_path)}" if bak_path else ""
+        handler.send_json({"status": f"Saved ({len(packed):,} bytes) to {out_path}{bak_note}", "backup": bak_path or ""})
+
+    elif parsed.path == "/api/hybrid_status":
+        handler.send_json(_get_hybrid_status())
+
+    elif parsed.path == "/api/backups":
+        handler.send_json({"backups": _list_backups()})
+
+    elif parsed.path == "/api/list_mdl_xmls":
+        xmls = []
+        if os.path.isdir(BASE_DIR):
+            for fn in sorted(os.listdir(BASE_DIR)):
+                fp = os.path.join(BASE_DIR, fn)
+                if os.path.isfile(fp) and fn.lower().endswith((".xml", ".mdl")):
+                    sz = os.path.getsize(fp)
+                    xmls.append({"name": fn, "stem": os.path.splitext(fn)[0], "path": fp, "size": f"{sz/1024:.1f} KB"})
+        handler.send_json({"files": xmls})
+
+    elif parsed.path == "/api/termux_install_status":
+        try:
+            with urllib.request.urlopen("http://127.0.0.1:8090/bridge/install_status", timeout=2) as r:
+                handler.send_json(json.loads(r.read().decode("utf-8")))
+        except Exception as e:
+            handler.send_json({"running": False, "done": True, "logs": [], "error": str(e)})
     else:
         return False
     return True
@@ -3890,6 +4371,62 @@ def handle_post(handler, parsed, qs, body):
         handler.send_header("Content-Length", str(len(packed)))
         handler.end_headers()
         handler.wfile.write(packed)
+    elif parsed.path == "/api/restore_backup":
+        req = json.loads(body.decode("utf-8") or "{}")
+        bak_file = os.path.basename(req.get("file", ""))
+        bdir = os.path.join(BASE_DIR, ".backups")
+        src_p = os.path.join(bdir, bak_file)
+        if not bak_file or not os.path.isfile(src_p):
+            return handler.send_json({"error": "Backup file nahi mili"}, 404)
+        parts = bak_file[:-4].rsplit(".", 1)
+        orig_name = parts[0] if len(parts) == 2 else bak_file[:-4]
+        dst_p = os.path.join(BASE_DIR, orig_name)
+        shutil.copy2(src_p, dst_p)
+        handler.send_json({"status": f"Restored backup -> {dst_p}"})
+
+    elif parsed.path == "/api/inject_mdl_xml":
+        if not STATE.get("env"):
+            return handler.send_json({"error": "Pehle koi Bundle load karein (e.g. models bundle)"}, 400)
+        req = json.loads(body.decode("utf-8") or "{}")
+        xml_path = req.get("xml_path", "")
+        if not xml_path or not os.path.isfile(xml_path):
+            return handler.send_json({"error": f"XML file nahi mili: {xml_path}"}, 404)
+        raw_x = open(xml_path, "rb").read()
+        stem = req.get("asset_name", "").strip() or os.path.splitext(os.path.basename(xml_path))[0]
+        cpath = req.get("container_path", "").strip() or f"gamedata/models/{stem}"
+        # Check if an asset with matching name already exists -> replace it; else add new TextAsset!
+        replaced_pid = None
+        with UNITY_LOCK:
+            for it in STATE["items"]:
+                if it["type"] == "TextAsset" and (it["name"].lower() == stem.lower() or os.path.basename(it["path"]).lower() == stem.lower()):
+                    obj = STATE["obj_map"].get(it["path_id"])
+                    if obj:
+                        tree = obj.read_typetree()
+                        tree["m_Script"] = raw_x.decode("utf-8", "surrogateescape")
+                        obj.save_typetree(tree)
+                        replaced_pid = it["path_id"]
+                        break
+        if replaced_pid:
+            handler.send_json({"status": f"Replaced TextAsset '{stem}' (PathID {replaced_pid})! Save Bundle dabakar save karein.", "items": STATE["items"]})
+        else:
+            pids, new_items = add_asset_to_loaded_bundle("TextAsset", stem, cpath, raw_x, orig_filename=os.path.basename(xml_path))
+            handler.send_json({"status": f"Added new MDL XML '{stem}' -> {cpath} ({len(raw_x):,} B)! Save Bundle dabakar save karein.", "items": new_items})
+
+    elif parsed.path == "/api/termux_install":
+        req = json.loads(body.decode("utf-8") or "{}")
+        pkgs = req.get("packages") or []
+        try:
+            payload = json.dumps({"packages": pkgs}).encode("utf-8")
+            ureq = urllib.request.Request(
+                "http://127.0.0.1:8090/bridge/install",
+                data=payload, headers={"Content-Type": "application/json"}, method="POST",
+            )
+            with urllib.request.urlopen(ureq, timeout=3) as r:
+                handler.send_json({"via": "helper", **json.loads(r.read().decode("utf-8"))})
+        except Exception:
+            st = _get_hybrid_status()
+            handler.send_json({"via": "intent", "install_cmd": st["install_cmd"], "helper_start_cmd": st["helper_start_cmd"]})
+
     else:
         return False
     return True

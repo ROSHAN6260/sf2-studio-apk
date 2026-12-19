@@ -4,7 +4,11 @@ import android.Manifest;
 import android.app.Activity;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.graphics.Color;
+import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -75,11 +79,11 @@ public class MainActivity extends Activity {
 
     private void buildUI() {
         FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(Color.parseColor("#090d16"));
+        root.setBackgroundColor(Color.parseColor("#0b1120"));
 
         webView = new WebView(this);
         webView.setVisibility(View.GONE);
-        webView.setBackgroundColor(Color.parseColor("#090d16"));
+        webView.setBackgroundColor(Color.parseColor("#0b1120"));
         configureWebView();
         root.addView(webView, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
@@ -88,58 +92,73 @@ public class MainActivity extends Activity {
         splashView.setOrientation(LinearLayout.VERTICAL);
         splashView.setGravity(Gravity.CENTER);
         splashView.setPadding(64, 64, 64, 64);
-        splashView.setBackgroundColor(Color.parseColor("#090d16"));
+        splashView.setBackgroundColor(Color.parseColor("#0b1120"));
 
         ImageView logoView = new ImageView(this);
         logoView.setImageResource(R.mipmap.ic_launcher);
         LinearLayout.LayoutParams logoLp = new LinearLayout.LayoutParams(240, 240);
-        logoLp.bottomMargin = 28;
+        logoLp.bottomMargin = 26;
         splashView.addView(logoView, logoLp);
 
         TextView title = new TextView(this);
-        title.setText("SF2 All-in-One Studio V3.2 Pro");
-        title.setTextColor(Color.WHITE);
-        title.setTextSize(20f);
+        title.setText("SF2 BUNDLE STUDIO PRO");
+        title.setTextColor(Color.parseColor("#f8fafc"));
+        title.setTextSize(22f);
+        title.setTypeface(null, Typeface.BOLD);
         title.setGravity(Gravity.CENTER);
         splashView.addView(title);
 
         TextView badge = new TextView(this);
-        badge.setText("Standalone Edition (Embedded Python — No Termux)");
+        badge.setText("v4.1  •  Universal TexDec • FSB5 Vorbis & SOUNDS_JUNE");
         badge.setTextColor(Color.parseColor("#38bdf8"));
         badge.setTextSize(12.5f);
         badge.setGravity(Gravity.CENTER);
-        badge.setPadding(0, 8, 0, 32);
+        badge.setPadding(0, 8, 0, 26);
         splashView.addView(badge);
 
-        progressBar = new ProgressBar(this);
-        splashView.addView(progressBar);
+        progressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        progressBar.setIndeterminate(true);
+        progressBar.getIndeterminateDrawable().setColorFilter(
+                Color.parseColor("#06b6d4"), android.graphics.PorterDuff.Mode.SRC_IN);
+        LinearLayout.LayoutParams pbLp = new LinearLayout.LayoutParams(440, 14);
+        splashView.addView(progressBar, pbLp);
 
         statusText = new TextView(this);
-        statusText.setText("Starting embedded Python engine...");
+        statusText.setText("Starting Bundle Engine...");
         statusText.setTextColor(Color.parseColor("#34d399"));
-        statusText.setTextSize(14f);
+        statusText.setTextSize(13.5f);
         statusText.setGravity(Gravity.CENTER);
-        statusText.setPadding(0, 24, 0, 8);
+        statusText.setPadding(0, 20, 0, 6);
         splashView.addView(statusText);
 
         subText = new TextView(this);
-        subText.setText("Pehli baar open hone mein 5-10 second lag sakte hain.");
+        subText.setText("UnityPy + Native TexDec + Hybrid Termux Bridge load ho raha hai...");
         subText.setTextColor(Color.parseColor("#94a3b8"));
-        subText.setTextSize(12f);
+        subText.setTextSize(11.5f);
         subText.setGravity(Gravity.CENTER);
         splashView.addView(subText);
 
         permBtn = new Button(this);
         permBtn.setText("Allow All Files Access (/sdcard/SF2)");
+        permBtn.setBackgroundColor(Color.parseColor("#0ea5e9"));
+        permBtn.setTextColor(Color.parseColor("#0b1120"));
         permBtn.setVisibility(View.GONE);
+        LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        btnLp.topMargin = 20;
         permBtn.setOnClickListener(v -> requestStoragePermission());
-        splashView.addView(permBtn);
+        splashView.addView(permBtn, btnLp);
 
         retryBtn = new Button(this);
         retryBtn.setText("Retry Launch");
+        retryBtn.setBackgroundColor(Color.parseColor("#38bdf8"));
+        retryBtn.setTextColor(Color.parseColor("#0b1120"));
         retryBtn.setVisibility(View.GONE);
+        LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        rLp.topMargin = 14;
         retryBtn.setOnClickListener(v -> startEmbeddedStudio());
-        splashView.addView(retryBtn);
+        splashView.addView(retryBtn, rLp);
 
         root.addView(splashView, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
@@ -202,6 +221,7 @@ public class MainActivity extends Activity {
                     Python.start(new AndroidPlatform(MainActivity.this));
                 }
                 PyObject entry = Python.getInstance().getModule("android_entry");
+                entry.callAttr("set_native_lib_dir", getApplicationInfo().nativeLibraryDir);
                 int port = entry.callAttr("start_server", 8080).toInt();
                 activePort = port;
                 final String url = "http://127.0.0.1:" + port + "/";
@@ -235,6 +255,7 @@ public class MainActivity extends Activity {
         ws.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
 
         webView.addJavascriptInterface(new BlobDownloadBridge(), "AndroidDL");
+        webView.addJavascriptInterface(new TermuxBridge(), "AndroidTermux");
 
         webView.setWebViewClient(new WebViewClient() {
             @Override
@@ -372,6 +393,45 @@ public class MainActivity extends Activity {
                 uiHandler.post(() -> Toast.makeText(MainActivity.this, "Saved: " + out.getAbsolutePath(), Toast.LENGTH_LONG).show());
             } catch (Exception e) {
                 uiHandler.post(() -> Toast.makeText(MainActivity.this, "Save error: " + e.getMessage(), Toast.LENGTH_LONG).show());
+            }
+        }
+    }
+
+
+    private class TermuxBridge {
+        @JavascriptInterface
+        public void copyText(String txt) {
+            uiHandler.post(() -> {
+                try {
+                    ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                    if (cm != null) {
+                        cm.setPrimaryClip(ClipData.newPlainText("SF2 Command", txt));
+                        Toast.makeText(MainActivity.this, "Command copied to clipboard!", Toast.LENGTH_SHORT).show();
+                    }
+                } catch (Throwable ignored) {}
+            });
+        }
+
+        @JavascriptInterface
+        public boolean runCommand(String shellCmd) {
+            try {
+                Intent intent = new Intent();
+                intent.setClassName("com.termux", "com.termux.app.RunCommandService");
+                intent.setAction("com.termux.RUN_COMMAND");
+                intent.putExtra("com.termux.RUN_COMMAND_PATH", "/data/data/com.termux/files/usr/bin/bash");
+                intent.putExtra("com.termux.RUN_COMMAND_ARGUMENTS", new String[]{"-lc", shellCmd + "; echo ''; echo '--- Done! Press Enter to close ---'; read"});
+                intent.putExtra("com.termux.RUN_COMMAND_WORKDIR", "/data/data/com.termux/files/home");
+                intent.putExtra("com.termux.RUN_COMMAND_BACKGROUND", false);
+                intent.putExtra("com.termux.RUN_COMMAND_SESSION_ACTION", "0");
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    startForegroundService(intent);
+                } else {
+                    startService(intent);
+                }
+                return true;
+            } catch (Throwable e) {
+                copyText(shellCmd);
+                return false;
             }
         }
     }
