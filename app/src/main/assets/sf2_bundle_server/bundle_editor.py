@@ -2113,10 +2113,11 @@ HTML_PAGE = r"""<!DOCTYPE html>
 
   header {
     background: linear-gradient(180deg, #131c2e 0%, #0f1625 100%);
-    padding: 10px 14px; border-bottom: 1px solid var(--border);
-    display: flex; gap: 10px; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    padding: 7px 12px; border-bottom: 1px solid var(--border);
+    display: flex; gap: 8px; flex-wrap: wrap; align-items: center; justify-content: space-between;
     position: sticky; top: 0; z-index: 20;
   }
+  header .btn { padding: 5px 9px; font-size: 11.5px; border-radius: 7px; }
   .brand { display: flex; align-items: center; gap: 10px; }
   .logo-dot {
     width: 32px; height: 32px; border-radius: 9px;
@@ -2267,7 +2268,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
   <div class="brand">
     <div class="logo-dot" style="background:linear-gradient(135deg,#0284c7,#06b6d4); box-shadow:0 4px 14px rgba(6,182,212,0.35);">UAB</div>
     <div>
-      <h1>SF2 Bundle Studio <span style="color:#38bdf8; font-size:12px;">v5.0 Pro</span></h1>
+      <h1>SF2 Bundle Studio <span style="color:#38bdf8; font-size:12px;">v5.1 Pro</span></h1>
       <div style="font-size:10.5px; color:#94a3b8; margin-top:1px;">by <strong style="color:#38bdf8;">Roshan X</strong> <span style="opacity:0.75;">• Universal TexDec • FSB5 Vorbis &amp; SOUNDS_JUNE</span></div>
     </div>
     <button class="badge" id="libStatusPill" style="cursor:pointer;" onclick="switchTab('libs', document.getElementById('tabBtn-libs'))">Libs: Checking...</button>
@@ -2292,7 +2293,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
   <button class="btn blue" onclick="loadFromPath()">Load Path</button>
   <button class="btn sec" onclick="refreshBundleList()" title="Refresh folder list">&#8635;</button>
 </div>
-<div id="status">Ready v5.0 Pro — Universal Texture Decoder (RGB/RGBA/RGB565/ETC1/ETC2/ASTC/DXT) + FSB5 Vorbis &amp; SOUNDS_JUNE Audio!</div>
+<div id="status">Ready v5.1 Pro — Universal Texture Decoder (RGB/RGBA/RGB565/ETC1/ETC2/ASTC/DXT) + FSB5 Vorbis &amp; SOUNDS_JUNE Audio!</div>
 <div id="missingLibBanner" style="display:none; padding:8px 14px; background:#1e1b11; border-bottom:1px solid #f59e0b; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; font-size:12px;">
   <span id="missingLibText" style="color:#fde68a;">Termux mein optional libraries/helper check kar sakte hain.</span>
   <div style="display:flex; gap:6px; flex-wrap:wrap;">
@@ -2528,6 +2529,39 @@ HTML_PAGE = r"""<!DOCTYPE html>
       <div id="newTxtEditor"></div>
     </div>
 
+    <div class="sec-card" style="border-color:#06b6d4;">
+      <h4 class="sec-title"><span style="color:#22d3ee;">4B. Animation Transformer (.bin &#8594; .bytes Auto-Converter)</span></h4>
+      <p style="font-size:11px; color:#94a3b8; margin:0 0 8px 0;">
+        <code>.bin</code> animation files ko automatically <code>.bytes</code> mein convert karein (Flip X/Y/Z, Scale, Reverse) aur seedha Bundle Queue mein add karein ya ZIP download karein!
+      </p>
+      <div class="row">
+        <label class="btn blue">Select .bin / .bytes Files<input type="file" id="animTransFiles" accept=".bin,.bytes,*/*" multiple hidden onchange="onSelectAnimTransFiles()"></label>
+        <span id="animTransCount" style="font-size:12px; color:#94a3b8;">0 animations</span>
+      </div>
+      <div class="row">
+        <select id="animFlipAxis" title="Flip Axis">
+          <option value="none" selected>No Flip</option>
+          <option value="0">Flip X</option>
+          <option value="1">Flip Y</option>
+          <option value="2">Flip Z</option>
+        </select>
+        <span style="font-size:11.5px; color:#94a3b8;">Scale:</span>
+        <input type="number" id="animScaleVal" value="1.0" step="0.1" style="width:68px;">
+        <label style="display:inline-flex; align-items:center; gap:5px; font-size:12px; color:#e2e8f0; background:#0b1220; border:1px solid #243047; padding:5px 9px; border-radius:7px;">
+          <input type="checkbox" id="animRevChk" style="margin:0;"> Reverse
+        </label>
+        <select id="animOutFmt" title="Output Extension">
+          <option value=".bytes" selected>Force .bytes</option>
+          <option value=".bin">Force .bin</option>
+          <option value="keep">Keep Original</option>
+        </select>
+      </div>
+      <div class="row" style="margin-bottom:0;">
+        <button class="btn" onclick="transformAnimsToQueue()">+ Convert (.bytes) &amp; Add to Bundle</button>
+        <button class="btn sec" onclick="transformAnimsDownloadZip()">&#11015; Process &amp; Download ZIP</button>
+      </div>
+    </div>
+
     <div class="sec-card" style="border-color:#38bdf8;">
       <h4 class="sec-title">
         <span>5. Bundle Queue (Staged Assets)</span>
@@ -2590,7 +2624,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
 </div>
 
 <footer style="text-align:center; padding:10px 14px; font-size:11px; color:#64748b; border-top:1px solid #1e293b; margin-top:auto;">
-  SF2 Asset Bundle Studio Pro v5.0 • Created by <strong style="color:#38bdf8;">Roshan X</strong> <span style="opacity:0.75;">| Universal TexDec + FSB5 Vorbis &amp; SOUNDS_JUNE + Hybrid Termux Bridge</span>
+  SF2 Asset Bundle Studio Pro v5.1 • Created by <strong style="color:#38bdf8;">Roshan X</strong> <span style="opacity:0.75;">| Universal TexDec + FSB5 Vorbis &amp; SOUNDS_JUNE + Hybrid Termux Bridge</span>
 </footer>
 
 <script>
@@ -2795,8 +2829,8 @@ async function inspectObj(pid) {
     actions += `<input type="number" id="fontScaleMult" value="1.0" step="0.05" min="0.4" max="2.5" style="width:64px;padding:6px;">`;
     actions += `<label class="btn">Replace Font<input type="file" accept=".ttf,.otf" hidden onchange="replaceAsset(event, '${pid}')"></label>`;
   } else if (info.type === 'TextAsset') {
-    actions += `<a class="btn sec" href="/api/raw?path_id=${encodeURIComponent(pid)}" download="${info.name || 'asset'}.xml">Download Raw</a>`;
-    actions += `<button class="btn warn" onclick="openAssetIn3DEditor('${pid}', '${escapeAttr(info.name || 'model')}')">Open in 3D Editor</button>`;
+    const dlExt = (info.meta && info.meta.is_text) ? '.xml' : '.bytes';
+    actions += `<a class="btn sec" href="/api/raw?path_id=${encodeURIComponent(pid)}" download="${info.name || 'asset'}${dlExt}">Download ${dlExt}</a>`;
     actions += `<label class="btn">Replace File<input type="file" hidden onchange="replaceAsset(event, '${pid}')"></label>`;
   } else if (info.type === 'AudioClip') {
     actions += `<a class="btn sec" href="/api/raw?path_id=${encodeURIComponent(pid)}" download="${info.name || 'audio'}.fsb">Download FSB5</a>`;
@@ -2839,7 +2873,8 @@ async function inspectObj(pid) {
     const a = info.meta.audio_summary;
     extraBox = `
       <div style="background:#0d1424; border:1px solid #f59e0b; padding:10px; border-radius:8px; margin:10px 0;">
-        <div style="font-size:12px; font-weight:700; color:#fbbf24; margin-bottom:6px;">Audio Inspector Summary</div>
+        <div style="font-size:12px; font-weight:700; color:#fbbf24; margin-bottom:6px;">&#9654; Audio Player &amp; Inspector</div>
+        <audio controls preload="none" src="/api/play_audio?path_id=${encodeURIComponent(pid)}&t=${Date.now()}" style="width:100%; height:36px; margin-bottom:8px; border-radius:6px;"></audio>
         <div style="display:flex; gap:10px; flex-wrap:wrap; font-size:12px; color:#e2e8f0;">
           <span>Codec: <b style="color:#34d399;">${escapeHtml(a.codec)}</b></span>
           <span>Duration: <b>${a.duration_sec}s</b></span>
@@ -2848,6 +2883,15 @@ async function inspectObj(pid) {
           <span>Size: <b>${a.size_kb} KB</b></span>
           <span>Load: <b>${escapeHtml(a.load_type)}</b></span>
         </div>
+      </div>`;
+  } else if (info.type === 'TextAsset' && info.meta && info.meta.is_text) {
+    extraBox = `
+      <div style="background:#0d1424; border:1px solid #38bdf8; padding:10px; border-radius:8px; margin:10px 0;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+          <span style="font-size:12px; font-weight:700; color:#38bdf8;">In-App XML / Text Editor (${info.meta.byte_size || 0} B)</span>
+          <button class="btn" style="padding:4px 10px; font-size:11.5px;" onclick="saveInlineTextAsset('${pid}')">&#128190; Save Text</button>
+        </div>
+        <textarea id="inlineTextEditor" spellcheck="false" style="width:100%; height:240px; background:#070b13; color:#e2e8f0; border:1px solid #1e293b; border-radius:6px; padding:8px; font-family:monospace; font-size:11.5px; resize:vertical;">${escapeHtml(info.meta.full_text || info.text || '')}</textarea>
       </div>`;
   }
 
@@ -2986,15 +3030,93 @@ async function onSelectNewImages() {
 
 async function onSelectNewTexts() {
   const files = Array.from(document.getElementById('newTexts').files || []); if (!files.length) return;
-  const tp = document.getElementById('txtPrefix').value.replace(/^\/+|\/+$/g, '');
+  let tp = document.getElementById('txtPrefix').value.replace(/^\/+|\/+$/g, '');
+  let binConverted = 0;
   for (const f of files) {
-    const b64 = arrayBufferToBase64(await f.arrayBuffer());
-    const base = f.name.replace(/\.[^.]+$/, '');
-    NEW_TXTS.push({ origName: f.name, name: base, path: (tp ? tp + '/' : '') + base, b64 });
+    const rawBuf = await f.arrayBuffer();
+    const isBin = /\.bin$/i.test(f.name);
+    const base = f.name.replace(/\.(bin|bytes|xml|mdl|txt)$/i, '').replace(/\.[^.]+$/, '');
+    const outOrig = isBin ? (base + '.bytes (auto-converted from .bin)') : f.name;
+    let usePrefix = tp;
+    if (isBin && (tp === 'gamedata/models' || !tp)) {
+      usePrefix = 'gamedata/animations/binary';
+      document.getElementById('txtPrefix').value = usePrefix;
+    }
+    if (isBin) binConverted++;
+    const b64 = arrayBufferToBase64(rawBuf);
+    NEW_TXTS.push({ origName: outOrig, name: base, path: (usePrefix ? usePrefix + '/' : '') + base, b64 });
   }
   document.getElementById('newTexts').value = '';
   renderNewEditors(); renderQueue();
-  setStatus('Added ' + files.length + ' files! Total: ' + NEW_TXTS.length);
+  const note = binConverted ? ` (${binConverted} .bin auto-converted to .bytes!)` : '';
+  setStatus('Added ' + files.length + ' files' + note + ' | Total: ' + NEW_TXTS.length);
+}
+
+let ANIM_TRANS_QUEUE = [];
+async function onSelectAnimTransFiles() {
+  const files = Array.from(document.getElementById('animTransFiles').files || []);
+  if (!files.length) return;
+  ANIM_TRANS_QUEUE = [];
+  for (const f of files) {
+    ANIM_TRANS_QUEUE.push({ name: f.name, b64: arrayBufferToBase64(await f.arrayBuffer()) });
+  }
+  document.getElementById('animTransCount').textContent = ANIM_TRANS_QUEUE.length + ' animations ready';
+  setStatus(ANIM_TRANS_QUEUE.length + ' animation file(s) loaded for .bytes conversion!');
+}
+
+async function _runAnimTransform(asZip) {
+  if (!ANIM_TRANS_QUEUE.length) return alert('Pehle .bin / .bytes files select karein!');
+  const payload = {
+    files: ANIM_TRANS_QUEUE,
+    flip_axis: document.getElementById('animFlipAxis').value,
+    scale: parseFloat(document.getElementById('animScaleVal').value) || 1.0,
+    reverse: !!document.getElementById('animRevChk').checked,
+    output_format: document.getElementById('animOutFmt').value,
+    as_zip: asZip,
+  };
+  setStatus('Transforming ' + ANIM_TRANS_QUEUE.length + ' animation(s)...');
+  const res = await fetch('/api/transform_anims', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) { const e = await res.json().catch(() => ({})); return setStatus('Transform Error: ' + (e.error || res.status)); }
+  return res;
+}
+
+async function transformAnimsToQueue() {
+  const res = await _runAnimTransform(false);
+  if (!res) return;
+  const d = await res.json();
+  const arr = d.files || [];
+  document.getElementById('txtPrefix').value = 'gamedata/animations/binary';
+  for (const it of arr) {
+    NEW_TXTS.push({ origName: it.out_name + ' (transformed)', name: it.name, path: 'gamedata/animations/binary/' + it.name, b64: it.b64 });
+  }
+  renderNewEditors(); renderQueue();
+  setStatus(`Converted & added ${arr.length} .bytes animation(s) to Bundle Queue!`);
+}
+
+async function transformAnimsDownloadZip() {
+  const res = await _runAnimTransform(true);
+  if (!res) return;
+  const blob = await res.blob();
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'transformed_animations.zip';
+  a.click();
+  setStatus('Downloaded transformed_animations.zip!');
+}
+
+async function saveInlineTextAsset(pid) {
+  const ta = document.getElementById('inlineTextEditor');
+  if (!ta) return;
+  setStatus('Saving TextAsset...');
+  const res = await fetch('/api/save_text?path_id=' + encodeURIComponent(pid), {
+    method: 'POST', headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+    body: ta.value,
+  });
+  const d = await res.json();
+  setStatus(d.status || d.error || 'Saved!');
 }
 
 function syncEntryPaths() {
@@ -3921,6 +4043,158 @@ def _get_hybrid_status():
     }
 
 
+
+# ==============================================================================
+# v5.1 SF2 ANIMATION TRANSFORMER (.bin -> .bytes) & FSB5 AUDIO PLAYER DECODER
+# ==============================================================================
+def transform_sf2_anim_bytes(raw_bytes: bytes, flip_axis: str = "none", scale: float = 1.0, reverse: bool = False) -> bytes:
+    """Exact port of SF2 Animation Transformer (.bin / .bytes): Flip X/Y/Z, Scale, Reverse."""
+    if len(raw_bytes) < 4:
+        return raw_bytes
+    off = 0
+    block_count = struct.unpack_from("<i", raw_bytes, off)[0]
+    off += 4
+    if block_count <= 0 or block_count > 100000:
+        return raw_bytes
+    frames = []
+    for _ in range(block_count):
+        if off + 5 > len(raw_bytes):
+            return raw_bytes
+        padding = raw_bytes[off]
+        off += 1
+        set_count = struct.unpack_from("<i", raw_bytes, off)[0]
+        off += 4
+        if set_count < 0 or off + set_count * 12 > len(raw_bytes):
+            return raw_bytes
+        pts = list(struct.unpack_from(f"<{set_count * 3}f", raw_bytes, off))
+        off += set_count * 12
+        frames.append((padding, set_count, pts))
+
+    if reverse:
+        frames.reverse()
+
+    do_scale = abs(float(scale) - 1.0) > 1e-6
+    fx = -1.0 if str(flip_axis) == "0" else 1.0
+    fy = -1.0 if str(flip_axis) == "1" else 1.0
+    fz = -1.0 if str(flip_axis) == "2" else 1.0
+    do_flip = (fx < 0 or fy < 0 or fz < 0)
+
+    out = bytearray()
+    out.extend(struct.pack("<i", block_count))
+    for padding, set_count, pts in frames:
+        out.append(padding)
+        out.extend(struct.pack("<i", set_count))
+        if do_scale or do_flip:
+            s = float(scale)
+            sx, sy, sz = s * fx, s * fy, s * fz
+            for i in range(0, len(pts), 3):
+                pts[i] *= sx
+                pts[i + 1] *= sy
+                pts[i + 2] *= sz
+        out.extend(struct.pack(f"<{set_count * 3}f", *pts))
+    return bytes(out)
+
+
+def _decode_fmod_imaadpcm_to_pcm16(adpcm_data: bytes, channels: int) -> bytes:
+    """Pure-Python FMOD FSB5 IMA-ADPCM (mode=7, 36 bytes/ch/64 samples) -> 16-bit PCM."""
+    if channels <= 0:
+        channels = 1
+    blk_stride = 36 * channels
+    num_blocks = len(adpcm_data) // blk_stride
+    if num_blocks <= 0:
+        return b""
+    out_samples = []
+    for b in range(num_blocks):
+        base = b * blk_stride
+        preds = []
+        sidxs = []
+        for ch in range(channels):
+            p0, si, _ = struct.unpack_from("<hBB", adpcm_data, base + ch * 4)
+            preds.append(p0)
+            sidxs.append(max(0, min(88, si)))
+        data_off = base + 4 * channels
+        ch_out = [[0] * 64 for _ in range(channels)]
+        for ch in range(channels):
+            pred = preds[ch]
+            si = sidxs[ch]
+            c_arr = ch_out[ch]
+            for j in range(8):
+                word_off = data_off + (j * channels + ch) * 4
+                for bi in range(4):
+                    byte_v = adpcm_data[word_off + bi]
+                    for ni in range(2):
+                        nib = (byte_v & 0x0F) if ni == 0 else ((byte_v >> 4) & 0x0F)
+                        step = IMA_STEP_TABLE[si]
+                        diff = step >> 3
+                        if nib & 1: diff += step >> 2
+                        if nib & 2: diff += step >> 1
+                        if nib & 4: diff += step
+                        if nib & 8:
+                            pred -= diff
+                        else:
+                            pred += diff
+                        if pred > 32767: pred = 32767
+                        elif pred < -32768: pred = -32768
+                        si += IMA_INDEX_TABLE[nib]
+                        if si < 0: si = 0
+                        elif si > 88: si = 88
+                        c_arr[j * 8 + bi * 2 + ni] = pred
+        for k in range(64):
+            for ch in range(channels):
+                out_samples.append(ch_out[ch][k])
+    return struct.pack(f"<{len(out_samples)}h", *out_samples)
+
+
+def decode_fsb5_to_wav(raw_bytes: bytes) -> bytes:
+    """Converts SF2 AudioClip raw bytes (FSB5 PCM16, FSB5 IMA-ADPCM, FSB5 Vorbis, WAV, OGG) into playable WAV."""
+    if not raw_bytes:
+        raise ValueError("Empty audio data")
+    if raw_bytes[:4] == b"RIFF":
+        return raw_bytes
+
+    if raw_bytes[:4] == b"FSB5" and len(raw_bytes) >= 68:
+        try:
+            ver, num_s, sh_sz, name_sz, data_sz, mode = struct.unpack_from("<IIIIII", raw_bytes, 4)
+            hdr_sz = 60 if ver == 1 else 64
+            data_off = hdr_sz + sh_sz + name_sz
+            meta = parse_fsb5_header(raw_bytes)
+            ch = int(meta.get("channels") or 1)
+            freq = int(meta.get("frequency") or 44100)
+            payload = raw_bytes[data_off : data_off + data_sz]
+            if mode == 2:  # PCM16
+                buf = io.BytesIO()
+                with wave.open(buf, "wb") as wf:
+                    wf.setnchannels(ch); wf.setsampwidth(2); wf.setframerate(freq)
+                    wf.writeframes(payload[: (len(payload) // (2 * ch)) * (2 * ch)])
+                return buf.getvalue()
+            elif mode == 7:  # FMOD IMA-ADPCM (SOUNDS_JUNE)
+                pcm = _decode_fmod_imaadpcm_to_pcm16(payload, ch)
+                if pcm:
+                    buf = io.BytesIO()
+                    with wave.open(buf, "wb") as wf:
+                        wf.setnchannels(ch); wf.setsampwidth(2); wf.setframerate(freq)
+                        wf.writeframes(pcm)
+                    return buf.getvalue()
+        except Exception:
+            pass
+
+    # Fallback: Native Termux FFmpeg (handles FSB5 Vorbis, OGG, MP3, etc.)
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if ffmpeg_bin:
+        with tempfile.TemporaryDirectory() as td:
+            in_p = os.path.join(td, "in.fsb")
+            out_p = os.path.join(td, "out.wav")
+            with open(in_p, "wb") as f:
+                f.write(raw_bytes)
+            res = subprocess.run(
+                [ffmpeg_bin, "-y", "-i", in_p, "-acodec", "pcm_s16le", out_p],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            )
+            if res.returncode == 0 and os.path.isfile(out_p) and os.path.getsize(out_p) > 44:
+                return open(out_p, "rb").read()
+    raise RuntimeError("Audio preview decode nahi ho paya (FSB5 Vorbis ke liye Termux mein ffmpeg ya vgmstream chahiye)")
+
+
 def handle_get(handler, parsed, qs):
     if parsed.path == "/api/list_bundles":
         files_out = []
@@ -4007,11 +4281,18 @@ def handle_get(handler, parsed, qs):
                     raw_b = sc.encode("utf-8", "surrogateescape")
                     if all(32 <= b < 127 or b in (9, 10, 13) for b in raw_b[:200]):
                         text_preview = sc[:1500]
+                        meta["is_text"] = True
+                        meta["full_text"] = sc[:524288]
+                        meta["byte_size"] = len(raw_b)
                     else:
-                        text_preview = f"<Binary TextAsset: {len(raw_b)} bytes>\nHex: {raw_b[:96].hex(' ')}"
+                        meta["is_text"] = False
+                        meta["byte_size"] = len(raw_b)
+                        text_preview = f"<Binary TextAsset (.bytes): {len(raw_b)} bytes>\nHex: {raw_b[:96].hex(' ')}"
                 else:
                     raw_b = bytes(sc)
-                    text_preview = f"<Binary TextAsset: {len(raw_b)} bytes>\nHex: {raw_b[:96].hex(' ')}"
+                    meta["is_text"] = False
+                    meta["byte_size"] = len(raw_b)
+                    text_preview = f"<Binary TextAsset (.bytes): {len(raw_b)} bytes>\nHex: {raw_b[:96].hex(' ')}"
             elif tname == "AssetBundle":
                 meta = {
                     "m_AssetBundleName": tree.get("m_AssetBundleName"),
@@ -4130,6 +4411,28 @@ def handle_get(handler, parsed, qs):
         except Exception:
             handler.send_response(404)
             handler.end_headers()
+
+    elif parsed.path == "/api/play_audio":
+        pid = qs.get("path_id", [""])[0]
+        obj = STATE["obj_map"].get(pid)
+        if not obj or obj.type.name != "AudioClip":
+            return handler.send_json({"error": "AudioClip not found"}, 404)
+        try:
+            tree = obj.read_typetree()
+            raw_a = _read_audioclip_raw(tree)
+            if not raw_a:
+                data = obj.read()
+                if getattr(data, "m_AudioData", None):
+                    raw_a = bytes(data.m_AudioData)
+            wav_b = decode_fsb5_to_wav(raw_a)
+            handler.send_response(200)
+            handler.send_header("Content-Type", "audio/wav")
+            handler.send_header("Content-Length", str(len(wav_b)))
+            handler.send_header("Accept-Ranges", "bytes")
+            handler.end_headers()
+            handler.wfile.write(wav_b)
+        except Exception as e:
+            handler.send_json({"error": str(e)}, 422)
 
     elif parsed.path == "/api/export":
         env = STATE["env"]
@@ -4673,6 +4976,58 @@ def handle_post(handler, parsed, qs, body):
         pkgs = req.get("packages") or []
         threading.Thread(target=_native_install_worker, args=(pkgs,), daemon=True).start()
         handler.send_json({"via": "helper", "ok": True, "started": True})
+
+    elif parsed.path == "/api/save_text":
+        pid = qs.get("path_id", [""])[0]
+        obj = STATE["obj_map"].get(pid)
+        if not obj or obj.type.name != "TextAsset":
+            return handler.send_json({"error": "TextAsset not found"}, 404)
+        with UNITY_LOCK:
+            tree = obj.read_typetree()
+            tree["m_Script"] = body.decode("utf-8", "surrogateescape")
+            obj.save_typetree(tree)
+        handler.send_json({"status": f"Saved TextAsset ({len(body):,} bytes)! Ab Save Bundle dabayein."})
+
+    elif parsed.path == "/api/transform_anims":
+        import zipfile as _zf
+        req = json.loads(body.decode("utf-8") or "{}")
+        files = req.get("files") or []
+        if not files:
+            return handler.send_json({"error": "Koi .bin/.bytes file select nahi hui"}, 400)
+        axis = str(req.get("flip_axis", "none"))
+        scale = float(req.get("scale", 1.0))
+        rev = bool(req.get("reverse", False))
+        out_fmt = str(req.get("output_format", ".bytes"))
+        as_zip = bool(req.get("as_zip", True))
+        if as_zip:
+            zbuf = io.BytesIO()
+            with _zf.ZipFile(zbuf, "w", compression=_zf.ZIP_DEFLATED) as zout:
+                for it in files:
+                    raw = base64.b64decode(it["b64"])
+                    out_b = transform_sf2_anim_bytes(raw, flip_axis=axis, scale=scale, reverse=rev)
+                    orig_n = it.get("name", "anim.bin")
+                    base_n = re.sub(r"\.(bin|bytes)$", "", orig_n, flags=re.I)
+                    ext_m = re.search(r"\.(bin|bytes)$", orig_n, flags=re.I)
+                    ext = (ext_m.group(0) if ext_m else ".bin") if out_fmt == "keep" else out_fmt
+                    zout.writestr(base_n + ext, out_b)
+            zbytes = zbuf.getvalue()
+            handler.send_response(200)
+            handler.send_header("Content-Type", "application/zip")
+            handler.send_header("Content-Disposition", 'attachment; filename="transformed_animations.zip"')
+            handler.send_header("Content-Length", str(len(zbytes)))
+            handler.end_headers()
+            handler.wfile.write(zbytes)
+            return
+        results = []
+        for it in files:
+            raw = base64.b64decode(it["b64"])
+            out_b = transform_sf2_anim_bytes(raw, flip_axis=axis, scale=scale, reverse=rev)
+            orig_n = it.get("name", "anim.bin")
+            base_n = re.sub(r"\.(bin|bytes)$", "", orig_n, flags=re.I)
+            ext_m = re.search(r"\.(bin|bytes)$", orig_n, flags=re.I)
+            ext = (ext_m.group(0) if ext_m else ".bin") if out_fmt == "keep" else out_fmt
+            results.append({"name": base_n, "out_name": base_n + ext, "b64": base64.b64encode(out_b).decode("ascii")})
+        handler.send_json({"files": results})
 
     else:
         return False
