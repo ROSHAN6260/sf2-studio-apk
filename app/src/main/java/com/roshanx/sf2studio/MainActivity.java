@@ -51,7 +51,7 @@ public class MainActivity extends Activity {
     private static final int REQ_TERMUX_PERM = 1003;
 
     private static final String PERM_TERMUX = "com.termux.permission.RUN_COMMAND";
-    private static final String ENGINE_VERSION = "5.2.0";
+    private static final String ENGINE_VERSION = "5.3.0";
     private static final int SERVER_PORT = 8085;
     private static final String SERVER_URL = "http://127.0.0.1:" + SERVER_PORT + "/";
     private static final String PING_URL = "http://127.0.0.1:" + SERVER_PORT + "/api/ping";
@@ -112,7 +112,7 @@ public class MainActivity extends Activity {
         splashView.addView(title);
 
         TextView badge = new TextView(this);
-        badge.setText("v5.2  •  Auto-Termux Native Engine (Full Speed)");
+        badge.setText("v5.3  •  Auto-Termux Native Engine (Full Speed)");
         badge.setTextColor(Color.parseColor("#38bdf8"));
         badge.setTextSize(12.5f);
         badge.setGravity(Gravity.CENTER);

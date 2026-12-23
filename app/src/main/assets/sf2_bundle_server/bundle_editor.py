@@ -2294,7 +2294,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
   <div class="brand">
     <div class="logo-dot" style="background:linear-gradient(135deg,#0284c7,#06b6d4); box-shadow:0 4px 14px rgba(6,182,212,0.35);">UAB</div>
     <div>
-      <h1>SF2 Bundle Studio <span style="color:#38bdf8; font-size:12px;">v5.2 Pro</span></h1>
+      <h1>SF2 Bundle Studio <span style="color:#38bdf8; font-size:12px;">v5.3 Pro</span></h1>
       <div style="font-size:10.5px; color:#94a3b8; margin-top:1px;">by <strong style="color:#38bdf8;">Roshan X</strong> <span style="opacity:0.75;">• Universal TexDec • FSB5 Vorbis &amp; SOUNDS_JUNE</span></div>
     </div>
     <button class="badge" id="libStatusPill" style="cursor:pointer;" onclick="switchTab('libs', document.getElementById('tabBtn-libs'))">Libs: Checking...</button>
@@ -2319,7 +2319,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
   <button class="btn blue" onclick="loadFromPath()">Load Path</button>
   <button class="btn sec" onclick="refreshBundleList()" title="Refresh folder list">&#8635;</button>
 </div>
-<div id="status">Ready v5.2 Pro — Universal Texture Decoder (RGB/RGBA/RGB565/ETC1/ETC2/ASTC/DXT) + FSB5 Vorbis &amp; SOUNDS_JUNE Audio!</div>
+<div id="status">Ready v5.3 Pro — Universal Texture Decoder (RGB/RGBA/RGB565/ETC1/ETC2/ASTC/DXT) + FSB5 Vorbis &amp; SOUNDS_JUNE Audio!</div>
 <div id="missingLibBanner" style="display:none; padding:8px 14px; background:#1e1b11; border-bottom:1px solid #f59e0b; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; font-size:12px;">
   <span id="missingLibText" style="color:#fde68a;">Termux mein optional libraries/helper check kar sakte hain.</span>
   <div style="display:flex; gap:6px; flex-wrap:wrap;">
@@ -2465,6 +2465,13 @@ HTML_PAGE = r"""<!DOCTYPE html>
       <div class="row">
         <span class="lbl">Images Folder Path:</span>
         <input type="text" id="imgPrefix" value="UI/Skills" style="flex:1;" placeholder="e.g. UI/Skills or UI/Items">
+        <select onchange="document.getElementById('imgPrefix').value=this.value;">
+          <option value="UI/Skills" selected>UI/Skills</option>
+          <option value="UI/Items">UI/Items</option>
+          <option value="UI/Icons">UI/Icons</option>
+          <option value="Textures/Locations">Locations</option>
+          <option value="Textures/Effects">Effects</option>
+        </select>
       </div>
       <div class="row">
         <span class="lbl">Pixels To Units:</span>
@@ -2473,11 +2480,11 @@ HTML_PAGE = r"""<!DOCTYPE html>
           <option value="1.0">1.0 (Atlas / Legacy)</option>
         </select>
       </div>
-      <div class="row">
-        <label class="btn blue">Select PNG/JPG Images<input type="file" id="newImages" accept=".png,.jpg,.jpeg,*/*" multiple hidden onchange="onSelectNewImages()"></label>
-        <span id="newImgCount" style="font-size:12px; color:#94a3b8;">0 images</span>
+      <div class="row" style="margin-bottom:0;">
+        <label class="btn blue">+ Select PNG/JPG &amp; Add to Queue<input type="file" id="newImages" accept=".png,.jpg,.jpeg,*/*" multiple hidden onchange="onSelectNewImages()"></label>
+        <span id="newImgCount" style="font-size:12px; color:#34d399;">Queued: 0 images</span>
       </div>
-      <div id="newImgEditor"></div>
+      <div id="newImgEditor" style="display:none;"></div>
     </div>
 
     <div class="sec-card">
@@ -2523,17 +2530,17 @@ HTML_PAGE = r"""<!DOCTYPE html>
       <h4 class="sec-title"><span>3. Audio Clips (.ogg / .wav / .mp3 / .fsb -> FSB5 Vorbis)</span></h4>
       <div class="row">
         <span class="lbl">Audio Folder Path:</span>
-        <input type="text" id="audPrefix" value="gamedata/music" style="flex:1;">
-        <select onchange="document.getElementById('audPrefix').value=this.value; syncEntryPaths();">
-          <option value="gamedata/music" selected>Music</option>
-          <option value="gamedata/sounds">Sounds</option>
+        <input type="text" id="audPrefix" value="gamedata/sounds" style="flex:1;">
+        <select onchange="document.getElementById('audPrefix').value=this.value;">
+          <option value="gamedata/sounds" selected>Sounds</option>
+          <option value="gamedata/music">Music</option>
         </select>
       </div>
-      <div class="row">
-        <label class="btn blue">Select Audio Files<input type="file" id="newAudios" accept="audio/*,.wav,.ogg,.mp3,.fsb" multiple hidden onchange="onSelectNewAudios()"></label>
-        <span id="newAudCount" style="font-size:12px; color:#94a3b8;">0 audio files</span>
+      <div class="row" style="margin-bottom:0;">
+        <label class="btn blue">+ Select Audio &amp; Add to Queue<input type="file" id="newAudios" accept="audio/*,.wav,.ogg,.mp3,.fsb" multiple hidden onchange="onSelectNewAudios()"></label>
+        <span id="newAudCount" style="font-size:12px; color:#fbbf24;">Queued: 0 audio</span>
       </div>
-      <div id="newAudEditor"></div>
+      <div id="newAudEditor" style="display:none;"></div>
     </div>
 
     <div class="sec-card">
@@ -2541,27 +2548,37 @@ HTML_PAGE = r"""<!DOCTYPE html>
       <div class="row">
         <span class="lbl">Files Folder Path:</span>
         <input type="text" id="txtPrefix" value="gamedata/models" style="flex:1;">
-        <select onchange="document.getElementById('txtPrefix').value=this.value; syncEntryPaths();">
+        <select onchange="document.getElementById('txtPrefix').value=this.value;">
           <option value="gamedata/models">Models (.mdl / .xml)</option>
           <option value="gamedata/animations/binary">Animations (binary)</option>
           <option value="gamedata/locations">Locations</option>
           <option value="gamedata/xml">XML</option>
         </select>
       </div>
-      <div class="row">
-        <label class="btn sec">Select XML / MDL / Anim Files<input type="file" id="newTexts" multiple hidden onchange="onSelectNewTexts()"></label>
-        <span id="newTxtCount" style="font-size:12px; color:#94a3b8;">0 files</span>
+      <div class="row" style="margin-bottom:0;">
+        <label class="btn sec">+ Select XML / MDL / Anim &amp; Add to Queue<input type="file" id="newTexts" multiple hidden onchange="onSelectNewTexts()"></label>
+        <span id="newTxtCount" style="font-size:12px; color:#d8b4fe;">Queued: 0 files</span>
       </div>
-      <div id="newTxtEditor"></div>
+      <div id="newTxtEditor" style="display:none;"></div>
     </div>
 
     <div class="sec-card" style="border-color:#38bdf8;">
       <h4 class="sec-title">
-        <span>5. Bundle Queue (Staged Assets)</span>
+        <span>5. Bundle Queue (Staged Assets &amp; Manual Edit)</span>
         <button class="btn danger" style="padding:4px 8px; font-size:11px;" onclick="clearAllQueue()">Clear All</button>
       </h4>
-      <div id="queueSummary" style="font-size:12px; color:#94a3b8; margin-bottom:8px;">Queue khali hai — assets add karein ya 3D Model Editor se "+ To Bundle" dabayein.</div>
-      <div id="queueList" style="max-height:240px; overflow-y:auto;"></div>
+      <div id="queueSummary" style="font-size:12px; color:#94a3b8; margin-bottom:8px;">Queue khali hai — upar se alag-alag folders ke assets add karein (purane paths safe rahenge).</div>
+      <div class="row" style="margin-bottom:8px;">
+        <input type="text" id="queueSearch" placeholder="Search queued assets by name or path..." style="flex:1; min-width:140px; padding:6px 8px; font-size:12px;" oninput="renderQueue()">
+        <select id="queueFilter" style="padding:6px 8px; font-size:12px;" onchange="renderQueue()">
+          <option value="all">All Types</option>
+          <option value="img">PNG</option>
+          <option value="atlas">Atlas</option>
+          <option value="aud">Audio</option>
+          <option value="txt">XML / Anim</option>
+        </select>
+      </div>
+      <div id="queueList" style="max-height:360px; overflow-y:auto;"></div>
     </div>
 
     <div class="row" style="margin-top:14px;">
@@ -2617,7 +2634,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
 </div>
 
 <footer style="text-align:center; padding:10px 14px; font-size:11px; color:#64748b; border-top:1px solid #1e293b; margin-top:auto;">
-  SF2 Asset Bundle Studio Pro v5.2 • Created by <strong style="color:#38bdf8;">Roshan X</strong> <span style="opacity:0.75;">| Universal TexDec + FSB5 Vorbis &amp; SOUNDS_JUNE + Hybrid Termux Bridge</span>
+  SF2 Asset Bundle Studio Pro v5.3 • Created by <strong style="color:#38bdf8;">Roshan X</strong> <span style="opacity:0.75;">| Universal TexDec + FSB5 Vorbis &amp; SOUNDS_JUNE + Hybrid Termux Bridge</span>
 </footer>
 
 <script>
@@ -3058,47 +3075,16 @@ async function saveInlineTextAsset(pid) {
 }
 
 function syncEntryPaths() {
-  const ip = document.getElementById('imgPrefix').value.replace(/^\/+|\/+$/g, '');
-  const tp = document.getElementById('txtPrefix').value.replace(/^\/+|\/+$/g, '');
-  const ap = document.getElementById('audPrefix').value.replace(/^\/+|\/+$/g, '');
-  NEW_IMGS.forEach((item, idx) => { item.path = (ip ? ip + '/' : '') + item.name; const e = document.getElementById('imgPath_' + idx); if (e) e.value = item.path; });
-  NEW_TXTS.forEach((item, idx) => { item.path = (tp ? tp + '/' : '') + item.name; const e = document.getElementById('txtPath_' + idx); if (e) e.value = item.path; });
-  NEW_AUDS.forEach((item, idx) => { item.path = (ap ? ap + '/' : '') + item.name; const e = document.getElementById('audPath_' + idx); if (e) e.value = item.path; });
-  renderQueue();
-}
-
-function updateNewImgName(idx, val) {
-  NEW_IMGS[idx].name = val.trim();
-  const ip = document.getElementById('imgPrefix').value.replace(/^\/+|\/+$/g, '');
-  NEW_IMGS[idx].path = (ip ? ip + '/' : '') + NEW_IMGS[idx].name;
-  const e = document.getElementById('imgPath_' + idx); if (e) e.value = NEW_IMGS[idx].path;
-}
-function updateNewTxtName(idx, val) {
-  NEW_TXTS[idx].name = val.trim();
-  const tp = document.getElementById('txtPrefix').value.replace(/^\/+|\/+$/g, '');
-  NEW_TXTS[idx].path = (tp ? tp + '/' : '') + NEW_TXTS[idx].name;
-  const e = document.getElementById('txtPath_' + idx); if (e) e.value = NEW_TXTS[idx].path;
+  // Intentionally no-op: already queued assets keep their locked paths so you can add multiple folders into one bundle!
 }
 
 function renderNewEditors() {
-  document.getElementById('newImgCount').textContent = NEW_IMGS.length + ' images';
-  document.getElementById('newTxtCount').textContent = NEW_TXTS.length + ' files';
-  document.getElementById('newImgEditor').innerHTML = NEW_IMGS.map((it, i) => `
-    <div class="entry-row"><img src="${it.previewUrl}"><div style="flex:1;min-width:0;">
-      <div style="font-size:11px;color:#94a3b8;margin-bottom:4px;">File: ${escapeHtml(it.origName)}</div>
-      <div style="display:flex;gap:6px;flex-wrap:wrap;">
-        <input type="text" value="${escapeAttr(it.name)}" style="flex:1;min-width:110px;padding:5px;" oninput="updateNewImgName(${i}, this.value)">
-        <input type="text" id="imgPath_${i}" value="${escapeAttr(it.path)}" style="flex:1.3;min-width:130px;padding:5px;" oninput="NEW_IMGS[${i}].path=this.value; renderQueue();">
-        <button class="btn danger" style="padding:4px 8px;" onclick="NEW_IMGS.splice(${i},1); renderNewEditors(); renderQueue();">x</button>
-      </div></div></div>`).join('');
-  document.getElementById('newTxtEditor').innerHTML = NEW_TXTS.map((it, i) => `
-    <div class="entry-row"><div style="flex:1;min-width:0;">
-      <div style="font-size:11px;color:#94a3b8;margin-bottom:4px;">File: ${escapeHtml(it.origName)}</div>
-      <div style="display:flex;gap:6px;flex-wrap:wrap;">
-        <input type="text" value="${escapeAttr(it.name)}" style="flex:1;min-width:110px;padding:5px;" oninput="updateNewTxtName(${i}, this.value)">
-        <input type="text" id="txtPath_${i}" value="${escapeAttr(it.path)}" style="flex:1.3;min-width:130px;padding:5px;" oninput="NEW_TXTS[${i}].path=this.value; renderQueue();">
-        <button class="btn danger" style="padding:4px 8px;" onclick="NEW_TXTS.splice(${i},1); renderNewEditors(); renderQueue();">x</button>
-      </div></div></div>`).join('');
+  const ic = document.getElementById('newImgCount');
+  const tc = document.getElementById('newTxtCount');
+  if (ic) ic.textContent = 'Queued: ' + NEW_IMGS.length + ' images (Queue ↓)';
+  if (tc) tc.textContent = 'Queued: ' + NEW_TXTS.length + ' files (Queue ↓)';
+  const ie = document.getElementById('newImgEditor'); if (ie) ie.innerHTML = '';
+  const te = document.getElementById('newTxtEditor'); if (te) te.innerHTML = '';
 }
 
 function syncAtlasPath() {
@@ -3213,22 +3199,10 @@ async function onSelectNewAudios() {
   renderNewAudios(); renderQueue();
   setStatus('Added ' + files.length + ' audio files! Total: ' + NEW_AUDS.length);
 }
-function updateNewAudName(idx, val) {
-  NEW_AUDS[idx].name = val.trim();
-  const ap = document.getElementById('audPrefix').value.replace(/^\/+|\/+$/g, '');
-  NEW_AUDS[idx].path = (ap ? ap + '/' : '') + NEW_AUDS[idx].name;
-  const e = document.getElementById('audPath_' + idx); if (e) e.value = NEW_AUDS[idx].path;
-}
 function renderNewAudios() {
-  document.getElementById('newAudCount').textContent = NEW_AUDS.length + ' audio files';
-  document.getElementById('newAudEditor').innerHTML = NEW_AUDS.map((it, i) => `
-    <div class="entry-row"><div style="flex:1;min-width:0;">
-      <div style="font-size:11px;color:#94a3b8;margin-bottom:4px;">Audio: ${escapeHtml(it.origName)}</div>
-      <div style="display:flex;gap:6px;flex-wrap:wrap;">
-        <input type="text" value="${escapeAttr(it.name)}" style="flex:1;min-width:110px;padding:5px;" oninput="updateNewAudName(${i}, this.value)">
-        <input type="text" id="audPath_${i}" value="${escapeAttr(it.path)}" style="flex:1.3;min-width:130px;padding:5px;" oninput="NEW_AUDS[${i}].path=this.value; renderQueue();">
-        <button class="btn danger" style="padding:4px 8px;" onclick="NEW_AUDS.splice(${i},1); renderNewAudios(); renderQueue();">x</button>
-      </div></div></div>`).join('');
+  const ac = document.getElementById('newAudCount');
+  if (ac) ac.textContent = 'Queued: ' + NEW_AUDS.length + ' audio (Queue ↓)';
+  const ae = document.getElementById('newAudEditor'); if (ae) ae.innerHTML = '';
 }
 
 function addAtlasToQueue() {
@@ -3247,17 +3221,111 @@ function clearAllQueue() {
   renderNewEditors(); renderNewAudios(); renderQueue();
 }
 
+let QUEUE_EDIT_KEY = null;
+
+function toggleQueueEdit(key) {
+  QUEUE_EDIT_KEY = (QUEUE_EDIT_KEY === key) ? null : key;
+  renderQueue();
+}
+
+function _getQueueArr(kind) {
+  if (kind === 'img') return NEW_IMGS;
+  if (kind === 'atlas') return ATLAS_QUEUE;
+  if (kind === 'aud') return NEW_AUDS;
+  return NEW_TXTS;
+}
+
+function updateQueuedItem(kind, idx, field, val) {
+  const arr = _getQueueArr(kind);
+  if (!arr || !arr[idx]) return;
+  if (field === 'name') {
+    const oldName = arr[idx].name || '';
+    const newName = val.trim();
+    arr[idx].name = newName;
+    // Update last segment of path if it matched oldName
+    const p = arr[idx].path || '';
+    const slash = p.lastIndexOf('/');
+    const folder = slash >= 0 ? p.slice(0, slash + 1) : '';
+    const tail = slash >= 0 ? p.slice(slash + 1) : p;
+    if (!p || tail === oldName) {
+      arr[idx].path = folder + newName;
+      const pInp = document.getElementById(`qe_path_${kind}_${idx}`);
+      if (pInp) pInp.value = arr[idx].path;
+    }
+  } else if (field === 'path') {
+    arr[idx].path = val.trim();
+  }
+}
+
+function removeQueuedItem(kind, idx) {
+  const arr = _getQueueArr(kind);
+  if (!arr) return;
+  arr.splice(idx, 1);
+  if (QUEUE_EDIT_KEY === `${kind}_${idx}`) QUEUE_EDIT_KEY = null;
+  renderNewEditors(); renderNewAudios(); renderQueue();
+}
+
+function _buildQueueRow(kind, idx, tagHtml, it) {
+  const key = `${kind}_${idx}`;
+  const isEd = (QUEUE_EDIT_KEY === key);
+  const thumb = (kind === 'img' && it.previewUrl)
+    ? `<img src="${it.previewUrl}" style="width:26px;height:26px;object-fit:contain;border-radius:4px;background:#070b13;margin-right:6px;flex-shrink:0;">`
+    : '';
+  if (!isEd) {
+    return `<div class="entry-row" style="padding:5px 8px;margin-bottom:4px;justify-content:space-between;align-items:center;gap:6px;">
+      <div style="display:flex;align-items:center;min-width:0;flex:1;overflow:hidden;">
+        ${thumb}${tagHtml}
+        <div style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+          <b>${escapeHtml(it.name)}</b> <span style="font-size:11px;color:#94a3b8;">→ ${escapeHtml(it.path)}</span>
+        </div>
+      </div>
+      <div style="display:flex;gap:4px;flex-shrink:0;">
+        <button class="btn sec" style="padding:3px 7px;font-size:11px;" onclick="toggleQueueEdit('${key}')">&#9998; Edit</button>
+        <button class="btn danger" style="padding:3px 7px;font-size:11px;" onclick="removeQueuedItem('${kind}',${idx})">x</button>
+      </div>
+    </div>`;
+  }
+  return `<div class="entry-row" style="padding:8px;margin-bottom:6px;flex-direction:column;align-items:stretch;border-color:#38bdf8;background:#0c1528;">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+      <div style="display:flex;align-items:center;">${thumb}${tagHtml}<span style="font-size:11px;color:#94a3b8;">${escapeHtml(it.origName || it.name)}</span></div>
+      <div style="display:flex;gap:4px;">
+        <button class="btn" style="padding:3px 8px;font-size:11px;" onclick="toggleQueueEdit('${key}')">&#10003; Done</button>
+        <button class="btn danger" style="padding:3px 7px;font-size:11px;" onclick="removeQueuedItem('${kind}',${idx})">x</button>
+      </div>
+    </div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;">
+      <input type="text" value="${escapeAttr(it.name)}" placeholder="Asset Name" style="flex:1;min-width:110px;padding:5px;font-size:12px;" oninput="updateQueuedItem('${kind}',${idx},'name',this.value)">
+      <input type="text" id="qe_path_${kind}_${idx}" value="${escapeAttr(it.path)}" placeholder="Container Path" style="flex:1.5;min-width:150px;padding:5px;font-size:12px;" oninput="updateQueuedItem('${kind}',${idx},'path',this.value)">
+    </div>
+  </div>`;
+}
+
 function renderQueue() {
   const total = NEW_IMGS.length + ATLAS_QUEUE.length + NEW_AUDS.length + NEW_TXTS.length;
   const sumEl = document.getElementById('queueSummary'), listEl = document.getElementById('queueList');
-  if (!total) { sumEl.textContent = 'Queue khali hai — assets add karein ya 3D Model Editor se "+ To Bundle" dabayein.'; listEl.innerHTML = ''; return; }
-  sumEl.innerHTML = `Total Staged: <b style="color:#34d399;">${total}</b> | Images: <b>${NEW_IMGS.length}</b> • Atlases: <b>${ATLAS_QUEUE.length}</b> • Audio: <b>${NEW_AUDS.length}</b> • XML/MDL: <b>${NEW_TXTS.length}</b>`;
+  if (!total) {
+    sumEl.textContent = 'Queue khali hai — upar se alag-alag folders ke assets add karein (purane paths safe rahenge).';
+    listEl.innerHTML = '';
+    return;
+  }
+  const q = ((document.getElementById('queueSearch') || {}).value || '').trim().toLowerCase();
+  const flt = ((document.getElementById('queueFilter') || {}).value || 'all');
+  const match = (it) => !q || (it.name || '').toLowerCase().includes(q) || (it.path || '').toLowerCase().includes(q);
   const rows = [];
-  NEW_IMGS.forEach((it, i) => rows.push(`<div class="entry-row" style="padding:5px 8px;margin-bottom:4px;justify-content:space-between;"><div><span class="tag" style="margin-right:6px;">PNG</span><b>${escapeHtml(it.name)}</b> <span style="font-size:11px;color:#94a3b8;">→ ${escapeHtml(it.path)}</span></div><button class="btn danger" style="padding:3px 7px;font-size:11px;" onclick="NEW_IMGS.splice(${i},1);renderNewEditors();renderQueue();">x</button></div>`));
-  ATLAS_QUEUE.forEach((at, i) => rows.push(`<div class="entry-row" style="padding:5px 8px;margin-bottom:4px;justify-content:space-between;"><div><span class="tag" style="margin-right:6px;background:rgba(16,185,129,0.2);color:#34d399;">ATLAS (${at.frames.length})</span><b>${escapeHtml(at.name)}</b> <span style="font-size:11px;color:#94a3b8;">→ ${escapeHtml(at.path)}</span></div><button class="btn danger" style="padding:3px 7px;font-size:11px;" onclick="ATLAS_QUEUE.splice(${i},1);renderQueue();">x</button></div>`));
-  NEW_AUDS.forEach((it, i) => rows.push(`<div class="entry-row" style="padding:5px 8px;margin-bottom:4px;justify-content:space-between;"><div><span class="tag" style="margin-right:6px;background:rgba(245,158,11,0.2);color:#fbbf24;">AUDIO</span><b>${escapeHtml(it.name)}</b> <span style="font-size:11px;color:#94a3b8;">→ ${escapeHtml(it.path)}</span></div><button class="btn danger" style="padding:3px 7px;font-size:11px;" onclick="NEW_AUDS.splice(${i},1);renderNewAudios();renderQueue();">x</button></div>`));
-  NEW_TXTS.forEach((it, i) => rows.push(`<div class="entry-row" style="padding:5px 8px;margin-bottom:4px;justify-content:space-between;"><div><span class="tag" style="margin-right:6px;background:rgba(168,85,247,0.2);color:#d8b4fe;">FILE</span><b>${escapeHtml(it.name)}</b> <span style="font-size:11px;color:#94a3b8;">→ ${escapeHtml(it.path)}</span></div><button class="btn danger" style="padding:3px 7px;font-size:11px;" onclick="NEW_TXTS.splice(${i},1);renderNewEditors();renderQueue();">x</button></div>`));
-  listEl.innerHTML = rows.join('');
+  if (flt === 'all' || flt === 'img') {
+    NEW_IMGS.forEach((it, i) => { if (match(it)) rows.push(_buildQueueRow('img', i, '<span class="tag" style="margin-right:6px;">PNG</span>', it)); });
+  }
+  if (flt === 'all' || flt === 'atlas') {
+    ATLAS_QUEUE.forEach((at, i) => { if (match(at)) rows.push(_buildQueueRow('atlas', i, `<span class="tag" style="margin-right:6px;background:rgba(16,185,129,0.2);color:#34d399;">ATLAS (${at.frames.length})</span>`, at)); });
+  }
+  if (flt === 'all' || flt === 'aud') {
+    NEW_AUDS.forEach((it, i) => { if (match(it)) rows.push(_buildQueueRow('aud', i, '<span class="tag" style="margin-right:6px;background:rgba(245,158,11,0.2);color:#fbbf24;">AUDIO</span>', it)); });
+  }
+  if (flt === 'all' || flt === 'txt') {
+    NEW_TXTS.forEach((it, i) => { if (match(it)) rows.push(_buildQueueRow('txt', i, '<span class="tag" style="margin-right:6px;background:rgba(168,85,247,0.2);color:#d8b4fe;">FILE</span>', it)); });
+  }
+  sumEl.innerHTML = `Total Staged: <b style="color:#34d399;">${total}</b> | Images: <b>${NEW_IMGS.length}</b> • Atlases: <b>${ATLAS_QUEUE.length}</b> • Audio: <b>${NEW_AUDS.length}</b> • XML/Anim: <b>${NEW_TXTS.length}</b>` + (q || flt !== 'all' ? ` <span style="color:#38bdf8;">(Showing ${rows.length})</span>` : '');
+  listEl.innerHTML = rows.length ? rows.join('') : '<div style="font-size:12px;color:#94a3b8;padding:8px;">Filter se koi asset match nahi hua.</div>';
 }
 
 async function buildNewBundle(saveDirect) {
