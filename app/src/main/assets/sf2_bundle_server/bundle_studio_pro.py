@@ -16,7 +16,7 @@ import urllib.parse
 import urllib.request
 
 PORT = 8085
-VERSION = "5.1.0"
+VERSION = "5.2.0"
 BASE_DIR = "/sdcard/SF2"
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 SERVER_REF = {"httpd": None}

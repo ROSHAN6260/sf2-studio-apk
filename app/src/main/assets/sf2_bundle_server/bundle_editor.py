@@ -1745,12 +1745,39 @@ def _read_audioclip_raw(tree):
     return b""
 
 
+def _resolve_container_out_path(target_dir, container_path, fallback_dir, safe_name, ext):
+    """Preserves full Unity container folder structure (e.g. Textures/Locations/dojo/StaticImage/BG.png)."""
+    if container_path:
+        norm = container_path.replace("\\", "/").strip("/")
+        parts = [re.sub(r'[<>:"|?*]', '_', p).strip() for p in norm.split("/") if p.strip() and p.strip() not in (".", "..")]
+        if parts:
+            stem = os.path.splitext(parts[-1])[0] or safe_name
+            rel_dir = os.path.join(target_dir, *parts[:-1]) if len(parts) > 1 else target_dir
+            os.makedirs(rel_dir, exist_ok=True)
+            return os.path.join(rel_dir, f"{stem}{ext}")
+    d_fb = os.path.join(target_dir, fallback_dir)
+    os.makedirs(d_fb, exist_ok=True)
+    return os.path.join(d_fb, f"{safe_name}{ext}")
+
+
 def extract_all_assets_to_folder(out_folder=None):
-    env, sf, _ = _get_primary_sf_and_ab()
+    env, sf, ab_obj = _get_primary_sf_and_ab()
     bname = _safe_filename(os.path.splitext(STATE.get("filename") or "bundle")[0], "bundle")
     target_dir = out_folder or os.path.join(BASE_DIR, f"extracted_{bname}")
     os.makedirs(target_dir, exist_ok=True)
     counts = {"textures": 0, "plists": 0, "texts": 0, "audio": 0, "fonts": 0, "errors": 0}
+
+    # Build PathID -> Container Path map from AssetBundle m_Container!
+    pid_to_cpath = {}
+    if ab_obj is not None:
+        try:
+            ab_tree = ab_obj.read_typetree()
+            for cpath, cinfo in ab_tree.get("m_Container", []):
+                apid = str((cinfo.get("asset") or {}).get("m_PathID", 0))
+                if apid and apid != "0" and cpath:
+                    pid_to_cpath.setdefault(apid, cpath)
+        except Exception:
+            pass
 
     sprites_by_tex = {}
     for obj in list(env.objects):
@@ -1769,11 +1796,11 @@ def extract_all_assets_to_folder(out_folder=None):
             tree = obj.read_typetree()
             raw_name = tree.get("m_Name", "") or f"{tname}_{pid}"
             safe_n = _safe_filename(raw_name, f"{tname}_{pid}")
+            cpath = pid_to_cpath.get(pid, "")
             if tname == "Texture2D":
-                d_tex = os.path.join(target_dir, "Textures")
-                os.makedirs(d_tex, exist_ok=True)
+                out_png = _resolve_container_out_path(target_dir, cpath, "Textures", safe_n, ".png")
                 img = decode_texture_to_pil(obj)
-                img.save(os.path.join(d_tex, f"{safe_n}.png"), format="PNG")
+                img.save(out_png, format="PNG")
                 counts["textures"] += 1
                 linked = sprites_by_tex.get(pid, [])
                 if len(linked) >= 2:
@@ -1794,34 +1821,33 @@ def extract_all_assets_to_folder(out_folder=None):
                             "sourceColorRect": f"{{{{0,0}},{{{pw},{ph}}}}}",
                             "sourceSize": f"{{{pw},{ph}}}",
                         }
-                    plist_obj = {"frames": frames_dict, "metadata": {"format": 2, "size": f"{{{tw},{th}}}", "textureFileName": f"{safe_n}.png"}}
-                    with open(os.path.join(d_tex, f"{safe_n}.plist"), "wb") as pf:
+                    tex_base = os.path.basename(out_png)
+                    plist_obj = {"frames": frames_dict, "metadata": {"format": 2, "size": f"{{{tw},{th}}}", "textureFileName": tex_base}}
+                    out_plist = os.path.splitext(out_png)[0] + ".plist"
+                    with open(out_plist, "wb") as pf:
                         pf.write(plistlib.dumps(plist_obj))
                     counts["plists"] += 1
             elif tname == "TextAsset":
-                d_txt = os.path.join(target_dir, "TextAssets")
-                os.makedirs(d_txt, exist_ok=True)
                 sc = tree.get("m_Script", "")
                 raw_b = sc.encode("utf-8", "surrogateescape") if isinstance(sc, str) else bytes(sc)
                 is_xml = raw_b.lstrip()[:5].startswith((b"<?xml", b"<Scen", b"<"))
                 ext = ".xml" if is_xml else (".txt" if all(32 <= b < 127 or b in (9, 10, 13) for b in raw_b[:200]) else ".bytes")
-                with open(os.path.join(d_txt, f"{safe_n}{ext}"), "wb") as tf:
+                out_txt = _resolve_container_out_path(target_dir, cpath, "TextAssets", safe_n, ext)
+                with open(out_txt, "wb") as tf:
                     tf.write(raw_b)
                 counts["texts"] += 1
             elif tname == "AudioClip":
-                d_aud = os.path.join(target_dir, "Audio")
-                os.makedirs(d_aud, exist_ok=True)
                 raw_a = _read_audioclip_raw(tree)
                 if raw_a:
-                    with open(os.path.join(d_aud, f"{safe_n}.fsb"), "wb") as af:
+                    out_aud = _resolve_container_out_path(target_dir, cpath, "Audio", safe_n, ".fsb")
+                    with open(out_aud, "wb") as af:
                         af.write(raw_a)
                     counts["audio"] += 1
             elif tname == "Font":
-                d_fnt = os.path.join(target_dir, "Fonts")
-                os.makedirs(d_fnt, exist_ok=True)
                 fdata = bytes(tree.get("m_FontData", b""))
                 if fdata:
-                    with open(os.path.join(d_fnt, f"{safe_n}.ttf"), "wb") as ff:
+                    out_fnt = _resolve_container_out_path(target_dir, cpath, "Fonts", safe_n, ".ttf")
+                    with open(out_fnt, "wb") as ff:
                         ff.write(fdata)
                     counts["fonts"] += 1
         except Exception:
@@ -2268,7 +2294,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
   <div class="brand">
     <div class="logo-dot" style="background:linear-gradient(135deg,#0284c7,#06b6d4); box-shadow:0 4px 14px rgba(6,182,212,0.35);">UAB</div>
     <div>
-      <h1>SF2 Bundle Studio <span style="color:#38bdf8; font-size:12px;">v5.1 Pro</span></h1>
+      <h1>SF2 Bundle Studio <span style="color:#38bdf8; font-size:12px;">v5.2 Pro</span></h1>
       <div style="font-size:10.5px; color:#94a3b8; margin-top:1px;">by <strong style="color:#38bdf8;">Roshan X</strong> <span style="opacity:0.75;">• Universal TexDec • FSB5 Vorbis &amp; SOUNDS_JUNE</span></div>
     </div>
     <button class="badge" id="libStatusPill" style="cursor:pointer;" onclick="switchTab('libs', document.getElementById('tabBtn-libs'))">Libs: Checking...</button>
@@ -2293,7 +2319,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
   <button class="btn blue" onclick="loadFromPath()">Load Path</button>
   <button class="btn sec" onclick="refreshBundleList()" title="Refresh folder list">&#8635;</button>
 </div>
-<div id="status">Ready v5.1 Pro — Universal Texture Decoder (RGB/RGBA/RGB565/ETC1/ETC2/ASTC/DXT) + FSB5 Vorbis &amp; SOUNDS_JUNE Audio!</div>
+<div id="status">Ready v5.2 Pro — Universal Texture Decoder (RGB/RGBA/RGB565/ETC1/ETC2/ASTC/DXT) + FSB5 Vorbis &amp; SOUNDS_JUNE Audio!</div>
 <div id="missingLibBanner" style="display:none; padding:8px 14px; background:#1e1b11; border-bottom:1px solid #f59e0b; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; font-size:12px;">
   <span id="missingLibText" style="color:#fde68a;">Termux mein optional libraries/helper check kar sakte hain.</span>
   <div style="display:flex; gap:6px; flex-wrap:wrap;">
@@ -2529,39 +2555,6 @@ HTML_PAGE = r"""<!DOCTYPE html>
       <div id="newTxtEditor"></div>
     </div>
 
-    <div class="sec-card" style="border-color:#06b6d4;">
-      <h4 class="sec-title"><span style="color:#22d3ee;">4B. Animation Transformer (.bin &#8594; .bytes Auto-Converter)</span></h4>
-      <p style="font-size:11px; color:#94a3b8; margin:0 0 8px 0;">
-        <code>.bin</code> animation files ko automatically <code>.bytes</code> mein convert karein (Flip X/Y/Z, Scale, Reverse) aur seedha Bundle Queue mein add karein ya ZIP download karein!
-      </p>
-      <div class="row">
-        <label class="btn blue">Select .bin / .bytes Files<input type="file" id="animTransFiles" accept=".bin,.bytes,*/*" multiple hidden onchange="onSelectAnimTransFiles()"></label>
-        <span id="animTransCount" style="font-size:12px; color:#94a3b8;">0 animations</span>
-      </div>
-      <div class="row">
-        <select id="animFlipAxis" title="Flip Axis">
-          <option value="none" selected>No Flip</option>
-          <option value="0">Flip X</option>
-          <option value="1">Flip Y</option>
-          <option value="2">Flip Z</option>
-        </select>
-        <span style="font-size:11.5px; color:#94a3b8;">Scale:</span>
-        <input type="number" id="animScaleVal" value="1.0" step="0.1" style="width:68px;">
-        <label style="display:inline-flex; align-items:center; gap:5px; font-size:12px; color:#e2e8f0; background:#0b1220; border:1px solid #243047; padding:5px 9px; border-radius:7px;">
-          <input type="checkbox" id="animRevChk" style="margin:0;"> Reverse
-        </label>
-        <select id="animOutFmt" title="Output Extension">
-          <option value=".bytes" selected>Force .bytes</option>
-          <option value=".bin">Force .bin</option>
-          <option value="keep">Keep Original</option>
-        </select>
-      </div>
-      <div class="row" style="margin-bottom:0;">
-        <button class="btn" onclick="transformAnimsToQueue()">+ Convert (.bytes) &amp; Add to Bundle</button>
-        <button class="btn sec" onclick="transformAnimsDownloadZip()">&#11015; Process &amp; Download ZIP</button>
-      </div>
-    </div>
-
     <div class="sec-card" style="border-color:#38bdf8;">
       <h4 class="sec-title">
         <span>5. Bundle Queue (Staged Assets)</span>
@@ -2624,7 +2617,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
 </div>
 
 <footer style="text-align:center; padding:10px 14px; font-size:11px; color:#64748b; border-top:1px solid #1e293b; margin-top:auto;">
-  SF2 Asset Bundle Studio Pro v5.1 • Created by <strong style="color:#38bdf8;">Roshan X</strong> <span style="opacity:0.75;">| Universal TexDec + FSB5 Vorbis &amp; SOUNDS_JUNE + Hybrid Termux Bridge</span>
+  SF2 Asset Bundle Studio Pro v5.2 • Created by <strong style="color:#38bdf8;">Roshan X</strong> <span style="opacity:0.75;">| Universal TexDec + FSB5 Vorbis &amp; SOUNDS_JUNE + Hybrid Termux Bridge</span>
 </footer>
 
 <script>
@@ -2764,7 +2757,7 @@ function renderGallery() {
       <div class="cname">${escapeHtml(t.name || '(unnamed)')}</div>
       <div class="cmeta">ID: ${t.path_id}</div>
       <div style="display:flex; gap:4px;">
-        <a class="btn sec" style="padding:5px 6px; font-size:11px; flex:1;" href="/api/image?path_id=${encodeURIComponent(t.path_id)}" download="${t.name || 'tex'}.png">PNG</a>
+        <a class="btn sec" style="padding:5px 6px; font-size:11px; flex:1;" href="/api/image?path_id=${encodeURIComponent(t.path_id)}&dl=1&name=${encodeURIComponent((t.name || 'tex') + '.png')}" download="${t.name || 'tex'}.png">PNG</a>
         <button class="btn blue" style="padding:5px 6px; font-size:11px; flex:1;" onclick="quickRename('${t.path_id}', '${escapeAttr(t.name)}')">Name</button>
         <label class="btn" style="padding:5px 6px; font-size:11px; flex:1;">Rep<input type="file" accept=".png,.jpg,.jpeg,*/*" hidden onchange="replaceAsset(event, '${t.path_id}')"></label>
       </div>
@@ -2816,13 +2809,13 @@ async function inspectObj(pid) {
 
   let actions = `<div style="display:flex; gap:8px; flex-wrap:wrap; margin:8px 0;">`;
   if (info.type === 'Texture2D') {
-    actions += `<a class="btn sec" href="/api/image?path_id=${encodeURIComponent(pid)}" download="${info.name || 'texture'}.png">Download PNG</a>`;
+    actions += `<a class="btn sec" href="/api/image?path_id=${encodeURIComponent(pid)}&dl=1&name=${encodeURIComponent((info.name || 'texture') + '.png')}" download="${info.name || 'texture'}.png">Download PNG</a>`;
     actions += `<select id="repTexFmt" style="padding:6px 8px;font-size:12px;"><option value="RGBA32">RGBA32 (HD)</option><option value="ASTC_4x4">ASTC 4x4</option><option value="ASTC_6x6">ASTC 6x6</option></select>`;
     actions += `<label class="btn">Replace Texture<input type="file" accept=".png,.jpg,.jpeg,*/*" hidden onchange="replaceAsset(event, '${pid}')"></label>`;
     actions += `<label class="btn purple">Import .plist<input type="file" accept=".plist,.xml,*/*" hidden onchange="applyPlistToTexture(event, '${pid}')"></label>`;
     actions += `<a class="btn sec" href="/api/export_plist?path_id=${encodeURIComponent(pid)}" download="${info.name || 'texture'}.plist">Export .plist</a>`;
   } else if (info.type === 'Sprite') {
-    actions += `<a class="btn sec" href="/api/image?path_id=${encodeURIComponent(pid)}" download="${info.name || 'sprite'}.png">Download Sprite PNG</a>`;
+    actions += `<a class="btn sec" href="/api/image?path_id=${encodeURIComponent(pid)}&dl=1&name=${encodeURIComponent((info.name || 'sprite') + '.png')}" download="${info.name || 'sprite'}.png">Download Sprite PNG</a>`;
   } else if (info.type === 'Font') {
     actions += `<a class="btn sec" href="/api/raw?path_id=${encodeURIComponent(pid)}" download="${info.name || 'font'}.ttf">Download Font</a>`;
     actions += `<label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;color:#d8b4fe;background:#161f33;padding:6px 9px;border-radius:8px;border:1px solid #a855f7;"><input type="checkbox" id="fontAutoScale" checked> Auto-Scale</label>`;
@@ -3050,61 +3043,6 @@ async function onSelectNewTexts() {
   renderNewEditors(); renderQueue();
   const note = binConverted ? ` (${binConverted} .bin auto-converted to .bytes!)` : '';
   setStatus('Added ' + files.length + ' files' + note + ' | Total: ' + NEW_TXTS.length);
-}
-
-let ANIM_TRANS_QUEUE = [];
-async function onSelectAnimTransFiles() {
-  const files = Array.from(document.getElementById('animTransFiles').files || []);
-  if (!files.length) return;
-  ANIM_TRANS_QUEUE = [];
-  for (const f of files) {
-    ANIM_TRANS_QUEUE.push({ name: f.name, b64: arrayBufferToBase64(await f.arrayBuffer()) });
-  }
-  document.getElementById('animTransCount').textContent = ANIM_TRANS_QUEUE.length + ' animations ready';
-  setStatus(ANIM_TRANS_QUEUE.length + ' animation file(s) loaded for .bytes conversion!');
-}
-
-async function _runAnimTransform(asZip) {
-  if (!ANIM_TRANS_QUEUE.length) return alert('Pehle .bin / .bytes files select karein!');
-  const payload = {
-    files: ANIM_TRANS_QUEUE,
-    flip_axis: document.getElementById('animFlipAxis').value,
-    scale: parseFloat(document.getElementById('animScaleVal').value) || 1.0,
-    reverse: !!document.getElementById('animRevChk').checked,
-    output_format: document.getElementById('animOutFmt').value,
-    as_zip: asZip,
-  };
-  setStatus('Transforming ' + ANIM_TRANS_QUEUE.length + ' animation(s)...');
-  const res = await fetch('/api/transform_anims', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-  if (!res.ok) { const e = await res.json().catch(() => ({})); return setStatus('Transform Error: ' + (e.error || res.status)); }
-  return res;
-}
-
-async function transformAnimsToQueue() {
-  const res = await _runAnimTransform(false);
-  if (!res) return;
-  const d = await res.json();
-  const arr = d.files || [];
-  document.getElementById('txtPrefix').value = 'gamedata/animations/binary';
-  for (const it of arr) {
-    NEW_TXTS.push({ origName: it.out_name + ' (transformed)', name: it.name, path: 'gamedata/animations/binary/' + it.name, b64: it.b64 });
-  }
-  renderNewEditors(); renderQueue();
-  setStatus(`Converted & added ${arr.length} .bytes animation(s) to Bundle Queue!`);
-}
-
-async function transformAnimsDownloadZip() {
-  const res = await _runAnimTransform(true);
-  if (!res) return;
-  const blob = await res.blob();
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = 'transformed_animations.zip';
-  a.click();
-  setStatus('Downloaded transformed_animations.zip!');
 }
 
 async function saveInlineTextAsset(pid) {
@@ -4047,54 +3985,6 @@ def _get_hybrid_status():
 # ==============================================================================
 # v5.1 SF2 ANIMATION TRANSFORMER (.bin -> .bytes) & FSB5 AUDIO PLAYER DECODER
 # ==============================================================================
-def transform_sf2_anim_bytes(raw_bytes: bytes, flip_axis: str = "none", scale: float = 1.0, reverse: bool = False) -> bytes:
-    """Exact port of SF2 Animation Transformer (.bin / .bytes): Flip X/Y/Z, Scale, Reverse."""
-    if len(raw_bytes) < 4:
-        return raw_bytes
-    off = 0
-    block_count = struct.unpack_from("<i", raw_bytes, off)[0]
-    off += 4
-    if block_count <= 0 or block_count > 100000:
-        return raw_bytes
-    frames = []
-    for _ in range(block_count):
-        if off + 5 > len(raw_bytes):
-            return raw_bytes
-        padding = raw_bytes[off]
-        off += 1
-        set_count = struct.unpack_from("<i", raw_bytes, off)[0]
-        off += 4
-        if set_count < 0 or off + set_count * 12 > len(raw_bytes):
-            return raw_bytes
-        pts = list(struct.unpack_from(f"<{set_count * 3}f", raw_bytes, off))
-        off += set_count * 12
-        frames.append((padding, set_count, pts))
-
-    if reverse:
-        frames.reverse()
-
-    do_scale = abs(float(scale) - 1.0) > 1e-6
-    fx = -1.0 if str(flip_axis) == "0" else 1.0
-    fy = -1.0 if str(flip_axis) == "1" else 1.0
-    fz = -1.0 if str(flip_axis) == "2" else 1.0
-    do_flip = (fx < 0 or fy < 0 or fz < 0)
-
-    out = bytearray()
-    out.extend(struct.pack("<i", block_count))
-    for padding, set_count, pts in frames:
-        out.append(padding)
-        out.extend(struct.pack("<i", set_count))
-        if do_scale or do_flip:
-            s = float(scale)
-            sx, sy, sz = s * fx, s * fy, s * fz
-            for i in range(0, len(pts), 3):
-                pts[i] *= sx
-                pts[i + 1] *= sy
-                pts[i + 2] *= sz
-        out.extend(struct.pack(f"<{set_count * 3}f", *pts))
-    return bytes(out)
-
-
 def _decode_fmod_imaadpcm_to_pcm16(adpcm_data: bytes, channels: int) -> bytes:
     """Pure-Python FMOD FSB5 IMA-ADPCM (mode=7, 36 bytes/ch/64 samples) -> 16-bit PCM."""
     if channels <= 0:
@@ -4323,8 +4213,18 @@ def handle_get(handler, parsed, qs):
             buf = io.BytesIO()
             img.save(buf, format="PNG", compress_level=1 if thumb_sz > 0 else 6)
             img_bytes = buf.getvalue()
+            dl_mode = qs.get("dl", ["0"])[0] == "1"
+            req_name = qs.get("name", [""])[0].strip()
+            if not req_name and obj is not None:
+                try:
+                    req_name = getattr(obj.read(), "m_Name", "") or f"texture_{pid}"
+                except Exception:
+                    req_name = f"texture_{pid}"
+            safe_dl = _safe_filename(re.sub(r"\.png$", "", req_name, flags=re.I), f"texture_{pid}") + ".png"
             handler.send_response(200)
             handler.send_header("Content-Type", "image/png")
+            if dl_mode:
+                handler.send_header("Content-Disposition", f'attachment; filename="{safe_dl}"')
             handler.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
             handler.send_header("Content-Length", str(len(img_bytes)))
             handler.end_headers()
@@ -4987,47 +4887,6 @@ def handle_post(handler, parsed, qs, body):
             tree["m_Script"] = body.decode("utf-8", "surrogateescape")
             obj.save_typetree(tree)
         handler.send_json({"status": f"Saved TextAsset ({len(body):,} bytes)! Ab Save Bundle dabayein."})
-
-    elif parsed.path == "/api/transform_anims":
-        import zipfile as _zf
-        req = json.loads(body.decode("utf-8") or "{}")
-        files = req.get("files") or []
-        if not files:
-            return handler.send_json({"error": "Koi .bin/.bytes file select nahi hui"}, 400)
-        axis = str(req.get("flip_axis", "none"))
-        scale = float(req.get("scale", 1.0))
-        rev = bool(req.get("reverse", False))
-        out_fmt = str(req.get("output_format", ".bytes"))
-        as_zip = bool(req.get("as_zip", True))
-        if as_zip:
-            zbuf = io.BytesIO()
-            with _zf.ZipFile(zbuf, "w", compression=_zf.ZIP_DEFLATED) as zout:
-                for it in files:
-                    raw = base64.b64decode(it["b64"])
-                    out_b = transform_sf2_anim_bytes(raw, flip_axis=axis, scale=scale, reverse=rev)
-                    orig_n = it.get("name", "anim.bin")
-                    base_n = re.sub(r"\.(bin|bytes)$", "", orig_n, flags=re.I)
-                    ext_m = re.search(r"\.(bin|bytes)$", orig_n, flags=re.I)
-                    ext = (ext_m.group(0) if ext_m else ".bin") if out_fmt == "keep" else out_fmt
-                    zout.writestr(base_n + ext, out_b)
-            zbytes = zbuf.getvalue()
-            handler.send_response(200)
-            handler.send_header("Content-Type", "application/zip")
-            handler.send_header("Content-Disposition", 'attachment; filename="transformed_animations.zip"')
-            handler.send_header("Content-Length", str(len(zbytes)))
-            handler.end_headers()
-            handler.wfile.write(zbytes)
-            return
-        results = []
-        for it in files:
-            raw = base64.b64decode(it["b64"])
-            out_b = transform_sf2_anim_bytes(raw, flip_axis=axis, scale=scale, reverse=rev)
-            orig_n = it.get("name", "anim.bin")
-            base_n = re.sub(r"\.(bin|bytes)$", "", orig_n, flags=re.I)
-            ext_m = re.search(r"\.(bin|bytes)$", orig_n, flags=re.I)
-            ext = (ext_m.group(0) if ext_m else ".bin") if out_fmt == "keep" else out_fmt
-            results.append({"name": base_n, "out_name": base_n + ext, "b64": base64.b64encode(out_b).decode("ascii")})
-        handler.send_json({"files": results})
 
     else:
         return False

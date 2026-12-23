@@ -10,8 +10,8 @@ android {
         applicationId "com.roshanx.sf2studio.bundle"
         minSdk 24
         targetSdk 34
-        versionCode 51
-        versionName "5.1.0-AutoTermux"
+        versionCode 52
+        versionName "5.2.0-AutoTermux"
     }
 
     buildTypes {

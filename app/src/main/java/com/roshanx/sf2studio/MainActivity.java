@@ -51,7 +51,7 @@ public class MainActivity extends Activity {
     private static final int REQ_TERMUX_PERM = 1003;
 
     private static final String PERM_TERMUX = "com.termux.permission.RUN_COMMAND";
-    private static final String ENGINE_VERSION = "5.1.0";
+    private static final String ENGINE_VERSION = "5.2.0";
     private static final int SERVER_PORT = 8085;
     private static final String SERVER_URL = "http://127.0.0.1:" + SERVER_PORT + "/";
     private static final String PING_URL = "http://127.0.0.1:" + SERVER_PORT + "/api/ping";
@@ -112,7 +112,7 @@ public class MainActivity extends Activity {
         splashView.addView(title);
 
         TextView badge = new TextView(this);
-        badge.setText("v5.1  •  Auto-Termux Native Engine (Full Speed)");
+        badge.setText("v5.2  •  Auto-Termux Native Engine (Full Speed)");
         badge.setTextColor(Color.parseColor("#38bdf8"));
         badge.setTextSize(12.5f);
         badge.setGravity(Gravity.CENTER);
@@ -519,12 +519,24 @@ public class MainActivity extends Activity {
         webView.setDownloadListener(new DownloadListener() {
             @Override
             public void onDownloadStart(String url, String ua, String cd, String mime, long len) {
-                String fname = "sf2_download.bin";
+                String fname = "";
                 if (cd != null && cd.contains("filename=")) {
-                    fname = cd.substring(cd.indexOf("filename=") + 9).replace("\"", "").trim();
-                } else if (url != null && url.contains("/")) {
+                    fname = cd.substring(cd.indexOf("filename=") + 9).split(";")[0].replace("\"", "").trim();
+                }
+                if (fname.isEmpty() && url != null && url.contains("name=")) {
+                    try {
+                        Uri u = Uri.parse(url);
+                        String qn = u.getQueryParameter("name");
+                        if (qn != null && !qn.trim().isEmpty()) fname = qn.trim();
+                    } catch (Throwable ignored) {}
+                }
+                if (fname.isEmpty() && url != null && url.contains("/")) {
                     String last = url.substring(url.lastIndexOf('/') + 1).split("\\?")[0];
                     if (!last.isEmpty()) fname = last;
+                }
+                if (fname.isEmpty()) fname = "sf2_download.bin";
+                if ("image/png".equalsIgnoreCase(mime) && !fname.toLowerCase().endsWith(".png")) {
+                    fname = fname + ".png";
                 }
                 final String finalName = fname;
                 if (url != null && url.startsWith("blob:")) {
@@ -555,6 +567,9 @@ public class MainActivity extends Activity {
                 int n;
                 while ((n = is.read(buf)) > 0) fos.write(buf, 0, n);
             }
+            try {
+                android.media.MediaScannerConnection.scanFile(MainActivity.this, new String[]{out.getAbsolutePath()}, null, null);
+            } catch (Throwable ignored) {}
             uiHandler.post(() -> Toast.makeText(MainActivity.this, "Saved: " + out.getAbsolutePath(), Toast.LENGTH_LONG).show());
         } catch (Exception e) {
             uiHandler.post(() -> Toast.makeText(MainActivity.this, "Download error: " + e.getMessage(), Toast.LENGTH_LONG).show());
