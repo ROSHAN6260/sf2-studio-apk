@@ -2294,7 +2294,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
   <div class="brand">
     <div class="logo-dot" style="background:linear-gradient(135deg,#0284c7,#06b6d4); box-shadow:0 4px 14px rgba(6,182,212,0.35);">UAB</div>
     <div>
-      <h1>SF2 Bundle Studio <span style="color:#38bdf8; font-size:12px;">v5.3 Pro</span></h1>
+      <h1>SF2 Bundle Studio <span style="color:#38bdf8; font-size:12px;">v5.4 Pro</span></h1>
       <div style="font-size:10.5px; color:#94a3b8; margin-top:1px;">by <strong style="color:#38bdf8;">Roshan X</strong> <span style="opacity:0.75;">• Universal TexDec • FSB5 Vorbis &amp; SOUNDS_JUNE</span></div>
     </div>
     <button class="badge" id="libStatusPill" style="cursor:pointer;" onclick="switchTab('libs', document.getElementById('tabBtn-libs'))">Libs: Checking...</button>
@@ -2319,7 +2319,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
   <button class="btn blue" onclick="loadFromPath()">Load Path</button>
   <button class="btn sec" onclick="refreshBundleList()" title="Refresh folder list">&#8635;</button>
 </div>
-<div id="status">Ready v5.3 Pro — Universal Texture Decoder (RGB/RGBA/RGB565/ETC1/ETC2/ASTC/DXT) + FSB5 Vorbis &amp; SOUNDS_JUNE Audio!</div>
+<div id="status">Ready v5.4 Pro — Universal Texture Decoder (RGB/RGBA/RGB565/ETC1/ETC2/ASTC/DXT) + FSB5 Vorbis &amp; SOUNDS_JUNE Audio!</div>
 <div id="missingLibBanner" style="display:none; padding:8px 14px; background:#1e1b11; border-bottom:1px solid #f59e0b; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; font-size:12px;">
   <span id="missingLibText" style="color:#fde68a;">Termux mein optional libraries/helper check kar sakte hain.</span>
   <div style="display:flex; gap:6px; flex-wrap:wrap;">
@@ -2634,7 +2634,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
 </div>
 
 <footer style="text-align:center; padding:10px 14px; font-size:11px; color:#64748b; border-top:1px solid #1e293b; margin-top:auto;">
-  SF2 Asset Bundle Studio Pro v5.3 • Created by <strong style="color:#38bdf8;">Roshan X</strong> <span style="opacity:0.75;">| Universal TexDec + FSB5 Vorbis &amp; SOUNDS_JUNE + Hybrid Termux Bridge</span>
+  SF2 Asset Bundle Studio Pro v5.4 • Created by <strong style="color:#38bdf8;">Roshan X</strong> <span style="opacity:0.75;">| Universal TexDec + FSB5 Vorbis &amp; SOUNDS_JUNE + Hybrid Termux Bridge</span>
 </footer>
 
 <script>
@@ -4103,17 +4103,21 @@ def _decode_fmod_imaadpcm_to_pcm16(adpcm_data: bytes, channels: int) -> bytes:
     return struct.pack(f"<{len(out_samples)}h", *out_samples)
 
 
-def decode_fsb5_to_wav(raw_bytes: bytes) -> bytes:
-    """Converts SF2 AudioClip raw bytes (FSB5 PCM16, FSB5 IMA-ADPCM, FSB5 Vorbis, WAV, OGG) into playable WAV."""
+def decode_fsb5_to_playable(raw_bytes: bytes):
+    """Converts SF2 AudioClip raw bytes into (playable_bytes, mime_type) for Android WebView <audio>."""
     if not raw_bytes:
         raise ValueError("Empty audio data")
     if raw_bytes[:4] == b"RIFF":
-        return raw_bytes
+        return raw_bytes, "audio/wav"
+    if raw_bytes[:4] == b"OggS":
+        return raw_bytes, "audio/ogg"
+    if raw_bytes[:3] == b"ID3" or (len(raw_bytes) >= 2 and raw_bytes[0] == 0xFF and (raw_bytes[1] & 0xE0) == 0xE0):
+        return raw_bytes, "audio/mpeg"
 
     if raw_bytes[:4] == b"FSB5" and len(raw_bytes) >= 68:
         try:
             ver, num_s, sh_sz, name_sz, data_sz, mode = struct.unpack_from("<IIIIII", raw_bytes, 4)
-            hdr_sz = 60 if ver == 1 else 64
+            hdr_sz = 60 if ver >= 1 else 64
             data_off = hdr_sz + sh_sz + name_sz
             meta = parse_fsb5_header(raw_bytes)
             ch = int(meta.get("channels") or 1)
@@ -4124,7 +4128,7 @@ def decode_fsb5_to_wav(raw_bytes: bytes) -> bytes:
                 with wave.open(buf, "wb") as wf:
                     wf.setnchannels(ch); wf.setsampwidth(2); wf.setframerate(freq)
                     wf.writeframes(payload[: (len(payload) // (2 * ch)) * (2 * ch)])
-                return buf.getvalue()
+                return buf.getvalue(), "audio/wav"
             elif mode == 7:  # FMOD IMA-ADPCM (SOUNDS_JUNE)
                 pcm = _decode_fmod_imaadpcm_to_pcm16(payload, ch)
                 if pcm:
@@ -4132,11 +4136,33 @@ def decode_fsb5_to_wav(raw_bytes: bytes) -> bytes:
                     with wave.open(buf, "wb") as wf:
                         wf.setnchannels(ch); wf.setsampwidth(2); wf.setframerate(freq)
                         wf.writeframes(pcm)
-                    return buf.getvalue()
+                    return buf.getvalue(), "audio/wav"
+            elif mode == 15:  # FSB5 Vorbis -> try python-fsb5 first (rebuilds OGG directly!)
+                try:
+                    import fsb5 as _fsb5_mod
+                    fobj = _fsb5_mod.FSB5(raw_bytes)
+                    if fobj.samples:
+                        ogg_b = fobj.rebuild_sample(fobj.samples[0])
+                        if ogg_b and ogg_b[:4] == b"OggS":
+                            return bytes(ogg_b), "audio/ogg"
+                except Exception:
+                    pass
         except Exception:
             pass
 
-    # Fallback: Native Termux FFmpeg (handles FSB5 Vorbis, OGG, MP3, etc.)
+    # Fallback 1: vgmstream-cli (decodes all FSB5 Vorbis / ADPCM / PCM natively)
+    vgm_bin = shutil.which("vgmstream-cli") or shutil.which("vgmstream")
+    if vgm_bin:
+        with tempfile.TemporaryDirectory() as td:
+            in_p = os.path.join(td, "in.fsb")
+            out_p = os.path.join(td, "out.wav")
+            with open(in_p, "wb") as f:
+                f.write(raw_bytes)
+            res = subprocess.run([vgm_bin, "-o", out_p, in_p], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            if res.returncode == 0 and os.path.isfile(out_p) and os.path.getsize(out_p) > 44:
+                return open(out_p, "rb").read(), "audio/wav"
+
+    # Fallback 2: Native Termux FFmpeg
     ffmpeg_bin = shutil.which("ffmpeg")
     if ffmpeg_bin:
         with tempfile.TemporaryDirectory() as td:
@@ -4149,8 +4175,13 @@ def decode_fsb5_to_wav(raw_bytes: bytes) -> bytes:
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             )
             if res.returncode == 0 and os.path.isfile(out_p) and os.path.getsize(out_p) > 44:
-                return open(out_p, "rb").read()
-    raise RuntimeError("Audio preview decode nahi ho paya (FSB5 Vorbis ke liye Termux mein ffmpeg ya vgmstream chahiye)")
+                return open(out_p, "rb").read(), "audio/wav"
+    raise RuntimeError("Audio preview decode nahi ho paya (FSB5 Vorbis ke liye Termux mein 'pip install python-fsb5' ya vgmstream-cli install karein)")
+
+
+def decode_fsb5_to_wav(raw_bytes: bytes) -> bytes:
+    b, _ = decode_fsb5_to_playable(raw_bytes)
+    return b
 
 
 def handle_get(handler, parsed, qs):
@@ -4392,13 +4423,33 @@ def handle_get(handler, parsed, qs):
                 data = obj.read()
                 if getattr(data, "m_AudioData", None):
                     raw_a = bytes(data.m_AudioData)
-            wav_b = decode_fsb5_to_wav(raw_a)
-            handler.send_response(200)
-            handler.send_header("Content-Type", "audio/wav")
-            handler.send_header("Content-Length", str(len(wav_b)))
-            handler.send_header("Accept-Ranges", "bytes")
-            handler.end_headers()
-            handler.wfile.write(wav_b)
+            aud_b, mime = decode_fsb5_to_playable(raw_a)
+            total = len(aud_b)
+            rng = handler.headers.get("Range")
+            if rng and rng.startswith("bytes="):
+                spec = rng[6:].split(",")[0].strip()
+                s_str, _, e_str = spec.partition("-")
+                start = int(s_str) if s_str else 0
+                end = int(e_str) if e_str else total - 1
+                start = max(0, min(start, total - 1))
+                end = max(start, min(end, total - 1))
+                chunk = aud_b[start : end + 1]
+                handler.send_response(206)
+                handler.send_header("Content-Type", mime)
+                handler.send_header("Accept-Ranges", "bytes")
+                handler.send_header("Content-Range", f"bytes {start}-{end}/{total}")
+                handler.send_header("Content-Length", str(len(chunk)))
+                handler.send_header("Cache-Control", "no-store")
+                handler.end_headers()
+                handler.wfile.write(chunk)
+            else:
+                handler.send_response(200)
+                handler.send_header("Content-Type", mime)
+                handler.send_header("Accept-Ranges", "bytes")
+                handler.send_header("Content-Length", str(total))
+                handler.send_header("Cache-Control", "no-store")
+                handler.end_headers()
+                handler.wfile.write(aud_b)
         except Exception as e:
             handler.send_json({"error": str(e)}, 422)
 

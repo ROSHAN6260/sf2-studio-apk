@@ -1,4 +1,4 @@
-name: Build SF2 Bundle Studio Pro v5.3 APK (Auto-Termux Fast)
+name: Build SF2 Bundle Studio Pro v5.4 APK (Auto-Termux Fast)
 
 on:
   push:
@@ -35,12 +35,12 @@ jobs:
       - name: Rename & Verify Output APK
         run: |
           mkdir -p out_apk
-          cp app/build/outputs/apk/debug/app-debug.apk out_apk/SF2_Bundle_Studio_Pro_v5.3_AutoTermux.apk
-          ls -lh out_apk/SF2_Bundle_Studio_Pro_v5.3_AutoTermux.apk
+          cp app/build/outputs/apk/debug/app-debug.apk out_apk/SF2_Bundle_Studio_Pro_v5.4_AutoTermux.apk
+          ls -lh out_apk/SF2_Bundle_Studio_Pro_v5.4_AutoTermux.apk
 
-      - name: Upload SF2 Bundle Studio Pro v5.3 APK
+      - name: Upload SF2 Bundle Studio Pro v5.4 APK
         uses: actions/upload-artifact@v4
         with:
-          name: SF2_Bundle_Studio_Pro_v5.3_AutoTermux_APK
-          path: out_apk/SF2_Bundle_Studio_Pro_v5.3_AutoTermux.apk
+          name: SF2_Bundle_Studio_Pro_v5.4_AutoTermux_APK
+          path: out_apk/SF2_Bundle_Studio_Pro_v5.4_AutoTermux.apk
           retention-days: 30
