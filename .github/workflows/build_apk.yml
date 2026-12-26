@@ -1,4 +1,4 @@
-name: Build SF2 Bundle Studio Pro v5.4 APK (Auto-Termux Fast)
+name: Build SF2 MDL Studio Pro APK (Landscape)
 
 on:
   push:
@@ -19,28 +19,31 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Verify Embedded Python Server Syntax
-        run: |
-          python3 -m py_compile app/src/main/assets/sf2_bundle_server/*.py
-          echo "[OK] Embedded Python server scripts verified!"
+      - name: Set up Python 3.11 (for Chaquopy)
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Syntax-check Python engine
+        run: python3 -m py_compile app/src/main/python/mdl_editor.py app/src/main/python/mdl_studio_pro.py app/src/main/python/android_entry.py
 
       - name: Set up Gradle 8.4
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.4'
 
-      - name: Build Lightweight Auto-Termux APK
+      - name: Build Standalone MDL Studio APK
         run: gradle assembleDebug --stacktrace
 
       - name: Rename & Verify Output APK
         run: |
           mkdir -p out_apk
-          cp app/build/outputs/apk/debug/app-debug.apk out_apk/SF2_Bundle_Studio_Pro_v5.4_AutoTermux.apk
-          ls -lh out_apk/SF2_Bundle_Studio_Pro_v5.4_AutoTermux.apk
+          cp app/build/outputs/apk/debug/app-debug.apk out_apk/SF2_MDL_Studio_Pro_v25_Final.apk
+          ls -lh out_apk/SF2_MDL_Studio_Pro_v25_Final.apk
 
-      - name: Upload SF2 Bundle Studio Pro v5.4 APK
+      - name: Upload MDL Studio APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: SF2_Bundle_Studio_Pro_v5.4_AutoTermux_APK
-          path: out_apk/SF2_Bundle_Studio_Pro_v5.4_AutoTermux.apk
+          name: SF2_MDL_Studio_Pro_v25_Final_APK
+          path: out_apk/SF2_MDL_Studio_Pro_v25_Final.apk
           retention-days: 30

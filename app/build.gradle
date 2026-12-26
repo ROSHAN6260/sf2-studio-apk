@@ -1,5 +1,6 @@
 plugins {
     id 'com.android.application'
+    id 'com.chaquo.python'
 }
 
 android {
@@ -7,24 +8,31 @@ android {
     compileSdk 34
 
     defaultConfig {
-        applicationId "com.roshanx.sf2studio.bundle"
+        applicationId "com.roshanx.sf2mdlstudio"
         minSdk 24
         targetSdk 34
-        versionCode 54
-        versionName "5.4.0-AutoTermux"
+        versionCode 25
+        versionName "25.0-MDL-CapsuleCloth"
+
+        ndk {
+            abiFilters "arm64-v8a"
+        }
     }
 
     buildTypes {
-        debug {
-            minifyEnabled false
-        }
-        release {
-            minifyEnabled false
-        }
+        debug { minifyEnabled false }
+        release { minifyEnabled false }
     }
 
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+chaquopy {
+    defaultConfig {
+        version = "3.11"
+        buildPython("python3")
     }
 }
